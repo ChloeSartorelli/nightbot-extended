@@ -1,0 +1,192 @@
+import { expect, test } from 'vitest';
+import { flashHtml, followRedirect, get, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { createCommunity, enableFeature } from '../../helpers/communities.js';
+
+test('members see the community name', async () => {
+    const env = makePortalEnv();
+    await env.DB.prepare("INSERT INTO communities VALUES ('main', '<script>x</script>', 'h')").run();
+    const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+    const { response, body } = await get(env, '/c/main', { cookie });
+    expect(response.status).toBe(200);
+    expect(body).toContain('<h1>&lt;script&gt;x&lt;/script&gt;</h1>');
+});
+
+const QUOTES_LINK = 'href="/c/main/quotes"';
+const READ_ONLY_NOTE = 'Only admins and owners can turn features on or off.';
+
+// The one <input> tag of the quotes checkbox.
+function quotesInput(body) {
+    const tags = body.match(/<input\b[^>]*\bvalue="quotes"[^>]*>/g) ?? [];
+    expect(tags.length).toBe(1);
+    return tags[0];
+}
+
+// The <label> that holds the quotes checkbox.
+function quotesLabel(body) {
+    const labels = (body.match(/<label\b[\s\S]*?<\/label>/g) ?? []).filter((label) => label.includes('value="quotes"'));
+    expect(labels.length).toBe(1);
+    return labels[0];
+}
+
+// The text a screen reader gets for the link to the quotes pages.
+function quotesLinkText(body) {
+    const link = body.match(/<a\b[^>]*href="\/c\/main\/quotes"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
+    return link.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+const hasFeaturesForm = (body) => /<form\b[^>]*action="[^"]*\/features"/.test(body);
+
+test('an admin sees an unticked checkbox for a feature that is off, with no link, and a Save button', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+    const { body } = await get(env, '/c/main', { cookie });
+    expect(hasFeaturesForm(body)).toBe(true);
+    const input = quotesInput(body);
+    expect(input).toContain('type="checkbox"');
+    expect(input).toContain('name="feature"');
+    expect(input).not.toMatch(/\bchecked\b/);
+    expect(input).not.toMatch(/\bdisabled\b/);
+    expect(quotesLabel(body)).toContain('Quotes');
+    expect(body).not.toContain(QUOTES_LINK);
+    expect(body).toContain('>Save</button>');
+    expect(body).not.toContain(READ_ONLY_NOTE);
+});
+
+test('an admin sees a ticked checkbox and a link for a feature that is on', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    await enableFeature(env.DB, 'main', 'quotes');
+    const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+    const { body } = await get(env, '/c/main', { cookie });
+    const input = quotesInput(body);
+    expect(input).toMatch(/\bchecked\b/);
+    expect(input).not.toMatch(/\bdisabled\b/);
+    expect(body).toContain(QUOTES_LINK);
+});
+
+test('the link to a feature has the feature label in its accessible text', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    await enableFeature(env.DB, 'main', 'quotes');
+    const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+    const { body } = await get(env, '/c/main', { cookie });
+    const text = quotesLinkText(body);
+    expect(text).toContain('Open');
+    expect(text).toContain('Quotes');
+});
+
+test('Setup and Usage links show whether the feature is on or off, and their accessible text includes the label', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+    const linkText = (body, href) => (
+        (body.match(new RegExp(`<a\\b[^>]*href="${href}"[^>]*>[\\s\\S]*?</a>`))?.[0] ?? '')
+            .replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim()
+    );
+    for (const enabled of [false, true]) {
+        if (enabled) {
+            await enableFeature(env.DB, 'main', 'quotes');
+        }
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(linkText(body, '/c/main/features/quotes/setup')).toBe('Setup Quotes');
+        expect(linkText(body, '/c/main/features/quotes/usage')).toBe('Usage Quotes');
+    }
+});
+
+test('an editor sees disabled checkboxes, a read-only note, and no Save button or form', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+    const { body } = await get(env, '/c/main', { cookie });
+    const input = quotesInput(body);
+    expect(input).toMatch(/\bdisabled\b/);
+    expect(input).not.toMatch(/\bchecked\b/);
+    expect(body).toContain(READ_ONLY_NOTE);
+    expect(body).not.toContain('>Save</button>');
+    expect(hasFeaturesForm(body)).toBe(false);
+});
+
+test('an editor still gets a link for a feature that is on', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    await enableFeature(env.DB, 'main', 'quotes');
+    const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+    const { body } = await get(env, '/c/main', { cookie });
+    const input = quotesInput(body);
+    expect(input).toMatch(/\bchecked\b/);
+    expect(input).toMatch(/\bdisabled\b/);
+    expect(body).toContain(QUOTES_LINK);
+});
+
+test('a feature that is on in another community is off here', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    await createCommunity(env.DB, 'other');
+    await enableFeature(env.DB, 'other', 'quotes');
+    const { cookie } = await signIn(env, { owner: true });
+    const { body } = await get(env, '/c/main', { cookie });
+    expect(quotesInput(body)).not.toMatch(/\bchecked\b/);
+    expect(body).not.toContain(QUOTES_LINK);
+});
+
+test('quotes are kept when the feature is turned off and are back when it is turned on again', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+    await env.DB.prepare("INSERT INTO quotes (community_id, num, text) VALUES ('main', 1, 'keep me')").run();
+    const save = (form) => post(env, '/c/main/features', { cookie, form });
+
+    await save(new URLSearchParams([['feature', 'quotes']]));
+    expect((await get(env, '/c/main/quotes', { cookie })).body).toContain('keep me');
+
+    await save(new URLSearchParams());
+    expect((await get(env, '/c/main/quotes', { cookie })).response.status).toBe(404);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM quotes').first()).total).toBe(1);
+
+    await save(new URLSearchParams([['feature', 'quotes']]));
+    expect((await get(env, '/c/main/quotes', { cookie })).body).toContain('keep me');
+});
+
+test('the People link shows for owners and admins, not editors', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const people = 'href="/c/main/people"';
+    const owner = await signIn(env, { owner: true });
+    const admin = await signIn(env, { roles: { main: 'admin' } });
+    const editor = await signIn(env, { roles: { main: 'editor' } });
+    expect((await get(env, '/c/main', { cookie: owner.cookie })).body).toContain(people);
+    expect((await get(env, '/c/main', { cookie: admin.cookie })).body).toContain(people);
+    expect((await get(env, '/c/main', { cookie: editor.cookie })).body).not.toContain(people);
+});
+
+test('a community the user has no role in looks the same as one that does not exist', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    await createCommunity(env.DB, 'other');
+    const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+    const hidden = await get(env, '/c/other', { cookie });
+    const missing = await get(env, '/c/nope', { cookie });
+    expect(hidden.response.status).toBe(404);
+    expect(missing.response.status).toBe(404);
+    // The IDs of the name tooltips in the header differ between renders.
+    const normalise = (body) => body.replace(/chip-tip-[0-9a-f]+/g, 'chip-tip');
+    expect(normalise(hidden.body)).toBe(normalise(missing.body));
+});
+
+test('owners can open any community', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { owner: true });
+    expect((await get(env, '/c/main', { cookie })).response.status).toBe(200);
+});
+
+test('saving features shows a message on the community page, once', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'main');
+    const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+    const saved = await followRedirect(env, cookie, await post(env, '/c/main/features', { cookie, form: { feature: 'quotes' } }));
+    expect(saved.location).toBe('/c/main');
+    expect(saved.body).toContain(flashHtml('success', 'Features saved.'));
+    expect((await get(env, '/c/main', { cookie })).body).not.toContain('class="flash');
+});

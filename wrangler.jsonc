@@ -1,0 +1,54 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "nightbot-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // Replace both hostnames with your own. They must match ADMIN_HOST and BOT_HOST below.
+  "routes": [
+    { "pattern": "bot.example.com", "custom_domain": true },
+    { "pattern": "admin.example.com", "custom_domain": true }
+  ],
+
+  "vars": {
+    // The portal is served on ADMIN_HOST. The Nightbot API is served on every other hostname.
+    "ADMIN_HOST": "admin.example.com",
+    "BOT_HOST": "bot.example.com",
+    // Comma-separated owners, for example "twitch:12345,discord:67890". See the README.
+    "OWNER_IDS": ""
+  },
+
+  // Builds public/js/portal.js from src/client before `wrangler deploy` and `wrangler dev`.
+  "build": {
+    "command": "npm run build:client"
+  },
+
+  // Static files in ./public are served directly, before the Worker runs.
+  "assets": {
+    "directory": "./public"
+  },
+
+  // Hourly refresh of login display names. Each run checks the logins that are due (see the README).
+  "triggers": {
+    "crons": ["17 * * * *"]
+  },
+
+  "observability": {
+    "enabled": true,
+    "logs": {
+      // Invocation logs store the full URL, which contains secrets.
+      "invocation_logs": false
+    }
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "nightbot-api",
+      "database_id": "REPLACE_WITH_YOUR_DATABASE_ID",
+      "migrations_dir": "migrations"
+    }
+  ]
+}

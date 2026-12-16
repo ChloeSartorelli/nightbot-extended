@@ -1,0 +1,236 @@
+import { expect, test } from 'vitest';
+import { env } from 'cloudflare:workers';
+
+function insertCommunity(db, id, hash) {
+    return db
+        .prepare('INSERT INTO communities (id, name, secret_hash) VALUES (?, ?, ?)')
+        .bind(id, id, hash)
+        .run();
+}
+
+test('a duplicate secret_hash is rejected', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash');
+    await expect(insertCommunity(db, 'b', 'hash')).rejects.toThrow(/UNIQUE constraint failed: communities\.secret_hash/);
+});
+
+test('a duplicate community id is rejected', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await expect(insertCommunity(db, 'a', 'hash2')).rejects.toThrow(/UNIQUE constraint failed: communities\.id/);
+});
+
+test('a duplicate (community, num) is rejected, but the same num in another community is fine', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await insertCommunity(db, 'b', 'hash2');
+    const insert = (community, num) => db
+        .prepare('INSERT INTO quotes (community_id, num, text) VALUES (?, ?, ?)')
+        .bind(community, num, 'text')
+        .run();
+    await insert('a', 1);
+    await insert('b', 1);
+    await expect(insert('a', 1)).rejects.toThrow(/UNIQUE constraint failed: quotes\.community_id, quotes\.num/);
+});
+
+test('a quote for an unknown community is rejected', async () => {
+    const db = env.DB;
+    await expect(db.prepare('INSERT INTO quotes (community_id, num, text) VALUES (?, ?, ?)').bind('nope', 1, 'text').run()).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});
+
+async function insertUser(db, id, isOwner = 0) {
+    await db.prepare('INSERT INTO users (id, is_owner) VALUES (?, ?)').bind(id, isOwner).run();
+}
+
+function insertLogin(db, userId, provider = 'twitch', providerUserId = String(userId)) {
+    return db
+        .prepare("INSERT INTO logins (provider, provider_user_id, user_id, display_name) VALUES (?, ?, ?, 'N')")
+        .bind(provider, providerUserId, userId)
+        .run();
+}
+
+test('users: is_owner is 0 by default', async () => {
+    const db = env.DB;
+    const { id } = await db.prepare('INSERT INTO users DEFAULT VALUES RETURNING id').first();
+    expect((await db.prepare('SELECT is_owner FROM users WHERE id = ?').bind(id).first()).is_owner).toBe(0);
+});
+
+test('users: is_owner can be 0 or 1', async () => {
+    await insertUser(env.DB, 1, 0);
+    await insertUser(env.DB, 2, 1);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM users').first()).total).toBe(2);
+});
+
+test('users: is_owner of 2 is rejected', async () => {
+    await expect(insertUser(env.DB, 3, 2)).rejects.toThrow(/CHECK constraint failed: .*is_owner IN \(0, 1\)/);
+});
+
+test('users: is_owner cannot be null', async () => {
+    await expect(insertUser(env.DB, 4, null)).rejects.toThrow(/NOT NULL constraint failed: users\.is_owner/);
+});
+
+test('logins: the same ID on two providers is accepted', async () => {
+    const db = env.DB;
+    await insertUser(db, 1);
+    await insertLogin(db, 1, 'twitch', '5');
+    await insertLogin(db, 1, 'discord', '5');
+    expect((await db.prepare('SELECT COUNT(*) AS total FROM logins').first()).total).toBe(2);
+});
+
+test('logins: the same provider and ID twice is rejected', async () => {
+    const db = env.DB;
+    await insertUser(db, 1);
+    await insertUser(db, 2);
+    await insertLogin(db, 1, 'twitch', '5');
+    await expect(insertLogin(db, 2, 'twitch', '5')).rejects.toThrow(/UNIQUE constraint failed: logins\.provider, logins\.provider_user_id/);
+});
+
+test('logins: an unknown provider is rejected', async () => {
+    await insertUser(env.DB, 2);
+    await expect(insertLogin(env.DB, 2, 'github', '6')).rejects.toThrow(/CHECK constraint failed: .*provider IN \('twitch', 'discord'\)/);
+});
+
+test('logins: a login needs a user', async () => {
+    await expect(insertLogin(env.DB, 99)).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});
+
+async function addRole(db, role) {
+    await insertCommunity(db, 'a', 'h');
+    await insertUser(db, 1);
+    return db.prepare('INSERT INTO community_roles VALUES (?, ?, ?)').bind('a', 1, role).run();
+}
+
+test('community_roles: a role of owner is rejected', async () => {
+    await expect(addRole(env.DB, 'owner')).rejects.toThrow(/CHECK constraint failed: .*role IN \('admin', 'editor'\)/);
+});
+
+test('community_roles: a second role for the same user and community is rejected', async () => {
+    const db = env.DB;
+    await addRole(db, 'admin');
+    await expect(db.prepare("INSERT INTO community_roles VALUES ('a', 1, 'editor')").run()).rejects.toThrow(/UNIQUE constraint failed: community_roles\.community_id, community_roles\.user_id/);
+});
+
+function addInvite(db, hash, role, community) {
+    return db
+        .prepare("INSERT INTO invites (token_hash, role, community_id, expires_at) VALUES (?, ?, ?, '2999-01-01 00:00:00')")
+        .bind(hash, role, community)
+        .run();
+}
+
+test('invites: an owner invite without a community and an editor invite with one are accepted', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h');
+    await addInvite(db, '1', 'owner', null);
+    await addInvite(db, '2', 'editor', 'a');
+    expect((await db.prepare('SELECT COUNT(*) AS total FROM invites').first()).total).toBe(2);
+});
+
+test('invites: an owner invite with a community is rejected', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h');
+    await expect(addInvite(db, '3', 'owner', 'a')).rejects.toThrow(/CHECK constraint failed: .*\(role = 'owner'\) = \(community_id IS NULL\)/);
+});
+
+test('invites: an admin invite without a community is rejected', async () => {
+    await expect(addInvite(env.DB, '4', 'admin', null)).rejects.toThrow(/CHECK constraint failed: .*\(role = 'owner'\) = \(community_id IS NULL\)/);
+});
+
+test('invites: an unknown role is rejected', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h');
+    await expect(addInvite(db, '5', 'superuser', 'a')).rejects.toThrow(/CHECK constraint failed: .*role IN \('owner', 'admin', 'editor'\)/);
+});
+
+test('invites: an unknown community is rejected', async () => {
+    await expect(addInvite(env.DB, '6', 'editor', 'missing')).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});
+
+test('deleting a user deletes their logins, sessions, and roles, and keeps their invites', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h');
+    await insertUser(db, 1, 1);
+    await insertUser(db, 2);
+    await insertLogin(db, 1);
+    await db.prepare("INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ('s', 1, '2999-01-01 00:00:00')").run();
+    await db.prepare("INSERT INTO community_roles VALUES ('a', 1, 'admin')").run();
+    await db.prepare("INSERT INTO invites (token_hash, role, community_id, created_by, used_by, expires_at) VALUES ('i', 'editor', 'a', 1, 1, '2999-01-01 00:00:00')").run();
+
+    await db.prepare('DELETE FROM users WHERE id = 1').run();
+
+    for (const table of ['sessions', 'logins', 'community_roles']) {
+        expect((await db.prepare(`SELECT COUNT(*) AS total FROM ${table}`).first()).total, table).toBe(0);
+    }
+    const invite = await db.prepare('SELECT created_by, used_by FROM invites').first();
+    expect({ ...invite }).toEqual({ created_by: null, used_by: null });
+});
+
+test('deleting a community deletes its quotes', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h1');
+    await insertCommunity(db, 'b', 'h2');
+    for (const community of ['a', 'b']) {
+        await db.prepare('INSERT INTO quotes (community_id, num, text) VALUES (?, 1, ?)').bind(community, 'text').run();
+    }
+    await db.prepare("DELETE FROM communities WHERE id = 'a'").run();
+    const { results } = await db.prepare('SELECT community_id FROM quotes').all();
+    expect(results.map((row) => row.community_id)).toEqual(['b']);
+});
+
+test('every table with a community_id column deletes its rows with the community', async () => {
+    const db = env.DB;
+    const { results: tables } = await db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'").all();
+    const checked = [];
+    for (const { name } of tables) {
+        const { results: columns } = await db.prepare(`PRAGMA table_info(${name})`).all();
+        if (!columns.some((column) => column.name === 'community_id')) {
+            continue;
+        }
+        const { results: keys } = await db.prepare(`PRAGMA foreign_key_list(${name})`).all();
+        const key = keys.find((entry) => entry.from === 'community_id');
+        expect(key?.table, name).toBe('communities');
+        expect(key?.on_delete, name).toBe('CASCADE');
+        checked.push(name);
+    }
+    expect(checked).toContain('quotes');
+});
+
+test('logins: checked_at is empty for a new login and holds a time', async () => {
+    const db = env.DB;
+    await insertUser(db, 1);
+    await insertLogin(db, 1);
+    expect((await db.prepare('SELECT checked_at FROM logins').first()).checked_at).toBe(null);
+    await db.prepare("UPDATE logins SET checked_at = '2030-01-01 03:17:00'").run();
+    expect((await db.prepare('SELECT checked_at FROM logins').first()).checked_at).toBe('2030-01-01 03:17:00');
+});
+
+test('community_features: enabled defaults to 0 and only accepts 0 or 1', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash');
+    await db.prepare("INSERT INTO community_features (community_id, feature_id) VALUES ('a', 'x')").run();
+    expect((await db.prepare("SELECT enabled FROM community_features WHERE feature_id = 'x'").first()).enabled).toBe(0);
+    await expect(
+        db.prepare("INSERT INTO community_features (community_id, feature_id, enabled) VALUES ('a', 'y', 2)").run()
+    ).rejects.toThrow(/CHECK constraint failed/);
+});
+
+test('community_features: one row per community and feature, and the community must exist', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash');
+    const insert = (community) => db
+        .prepare("INSERT INTO community_features (community_id, feature_id, enabled) VALUES (?, 'x', 1)")
+        .bind(community)
+        .run();
+    await insert('a');
+    await expect(insert('a')).rejects.toThrow(/UNIQUE constraint failed/);
+    await expect(insert('nope')).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});
+
+test('community_features: deleting a community deletes its rows', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await insertCommunity(db, 'b', 'hash2');
+    await db.prepare("INSERT INTO community_features (community_id, feature_id, enabled) VALUES ('a', 'x', 1), ('b', 'x', 1)").run();
+    await db.prepare("DELETE FROM communities WHERE id = 'a'").run();
+    const { results } = await db.prepare('SELECT community_id FROM community_features').all();
+    expect(results).toEqual([{ community_id: 'b' }]);
+});

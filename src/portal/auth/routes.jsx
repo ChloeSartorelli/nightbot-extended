@@ -1,0 +1,220 @@
+// Sign in with Twitch or Discord: OAuth authorization code flow with PKCE and state.
+// Sign-in is by invite only. See signIn() for who gets in.
+import * as oauth from 'oauth4webapi';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { fetchProfile, getProvider, tokenRequestOptions } from './providers.js';
+import { TOKEN_PATTERN } from '../../crypto.js';
+import {
+    SESSION_COOKIE,
+    SESSION_MAX_AGE_SECONDS,
+    createSession,
+    deleteSession,
+    purgeExpiredSessions,
+} from './sessions.js';
+import {
+    addLogin,
+    createFirstOwner,
+    findLogin,
+    isListedOwner,
+    touchLogin,
+} from '../store/users.js';
+import { createUserFromInvite, findInvite } from '../store/invites.js';
+import { COOKIE_OPTIONS } from '../http.js';
+import { flashNow, redirectWithError, setFlash } from '../flash.js';
+import { notFoundPage, page } from '../pages/layout.jsx';
+
+// Sent as __Host-oauth.
+const OAUTH_COOKIE = 'oauth';
+const OAUTH_COOKIE_MAX_AGE_SECONDS = 600;
+
+// GET /login/:provider[?invite=<token>]
+export function startLogin(c) {
+    const invite = c.req.query('invite') ?? null;
+    return beginOAuth(c, { invite: invite !== null && TOKEN_PATTERN.test(invite) ? invite : null, linkUserId: null });
+}
+
+// GET /account/link/:provider
+// Starts a sign-in that adds a login to the signed-in user. This is a GET and not a POST,
+// because Chrome applies form-action 'self' to the redirect after a POST, and blocks it.
+// So another site can start this flow. The provider asks the person again (see linkParameters
+// in providers.js), so the flow cannot finish without them.
+export function startLink(c) {
+    return beginOAuth(c, { invite: null, linkUserId: c.get('user').id });
+}
+
+// Sends the browser to the provider.
+// `linkUserId` is the user who is adding a login, or null for a normal sign-in.
+async function beginOAuth(c, { invite, linkUserId }) {
+    const provider = getProvider(c.env, c.req.param('provider'));
+    if (!provider) {
+        return notFoundPage(c);
+    }
+
+    const codeVerifier = oauth.generateRandomCodeVerifier();
+    const state = oauth.generateRandomState();
+
+    const authUrl = new URL(provider.as.authorization_endpoint);
+    authUrl.searchParams.set('client_id', provider.clientId);
+    authUrl.searchParams.set('redirect_uri', redirectUri(c.env, provider));
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('code_challenge', await oauth.calculatePKCECodeChallenge(codeVerifier));
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('scope', provider.scope);
+    if (linkUserId !== null) {
+        for (const [name, value] of Object.entries(provider.linkParameters)) {
+            authUrl.searchParams.set(name, value);
+        }
+    }
+
+    // The cookie holds the state, the PKCE verifier, and the invite or link target.
+    const saved = { provider: provider.id, state, codeVerifier, invite, link: linkUserId };
+    setCookie(c, OAUTH_COOKIE, JSON.stringify(saved), { ...COOKIE_OPTIONS, maxAge: OAUTH_COOKIE_MAX_AGE_SECONDS });
+    return c.redirect(authUrl.href, 302);
+}
+
+// GET /callback/:provider
+export async function handleCallback(c) {
+    const provider = getProvider(c.env, c.req.param('provider'));
+    if (!provider) {
+        return notFoundPage(c);
+    }
+
+    const saved = readSavedLogin(getCookie(c, OAUTH_COOKIE, 'host'));
+    try {
+        if (!isValidSavedLogin(saved) || saved.provider !== provider.id) {
+            throw new Error('The login cookie is missing, invalid, or for another provider.');
+        }
+        const profile = await exchangeCodeForProfile(c, provider, saved);
+        deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
+
+        if (saved.link !== null) {
+            return await linkLogin(c, provider, profile, saved.link);
+        }
+        return await signIn(c, provider, profile, saved.invite);
+    } catch (error) {
+        // Log the error type and message only. Never log tokens, codes, or secrets.
+        console.error('Login failed', { provider: provider.id, name: error?.name, code: error?.code, message: error?.message });
+        deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
+        flashNow(c, 'error', 'We could not sign you in.');
+        return page(c, 'Sign-in failed', (
+            <>
+                <h1>Sign-in failed</h1>
+                <p><a href="/">Try again</a></p>
+            </>
+        ), 400);
+    }
+}
+
+// Returns null when the cookie is missing or is not JSON.
+function readSavedLogin(text) {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
+// Signs in as the user that owns this login. Returns a redirect to the home page. A person with an
+// account who opened an invite link goes back to the invite page, to accept it.
+// Who gets in:
+//   1. A login that is linked to a user: that user.
+//   2. A login with a valid invite: a new user, who accepts the invite.
+//   3. A login listed in OWNER_IDS, while nobody is an owner: a new owner.
+// Anyone else is refused. No user and no session are made.
+async function signIn(c, provider, profile, inviteToken) {
+    const db = c.env.DB;
+    let userId = (await findLogin(db, provider.id, profile.id))?.userId ?? null;
+    const hadAccount = userId !== null;
+
+    if (userId !== null) {
+        await touchLogin(db, provider.id, profile.id, profile.displayName);
+    } else if (inviteToken !== null && (await findInvite(db, inviteToken))?.status === 'valid') {
+        userId = await createUserFromInvite(db, inviteToken, provider.id, profile);
+    }
+    if (userId === null && isListedOwner(c.env.OWNER_IDS, provider.id, profile.id)) {
+        userId = await createFirstOwner(db, provider.id, profile);
+    }
+    if (userId === null) {
+        return inviteRequiredPage(c);
+    }
+
+    await purgeExpiredSessions(db);
+    const token = await createSession(db, userId);
+    setCookie(c, SESSION_COOKIE, token, { ...COOKIE_OPTIONS, maxAge: SESSION_MAX_AGE_SECONDS });
+    setFlash(c, 'success', 'Signed in.');
+    // A new user has accepted the invite already. Only a person with an account needs the Accept form.
+    return c.redirect(hadAccount && inviteToken !== null ? `/invite/${inviteToken}` : '/', 303);
+}
+
+// Adds the login to the user who started the link. The session is checked again here,
+// because the user may have signed out or changed in the meantime.
+async function linkLogin(c, provider, profile, linkUserId) {
+    const user = c.get('user');
+    if (!user || user.id !== linkUserId) {
+        throw new Error('The link was started by another user, or the session ended.');
+    }
+    const existing = await findLogin(c.env.DB, provider.id, profile.id);
+    if (existing !== null && existing.userId !== user.id) {
+        return redirectWithError(c, '/account', `That ${provider.label} login already belongs to another account. It cannot be added here.`);
+    }
+    if (existing === null) {
+        await addLogin(c.env.DB, user.id, provider.id, profile);
+    } else {
+        await touchLogin(c.env.DB, provider.id, profile.id, profile.displayName);
+    }
+    setFlash(c, 'success', existing === null ? `${provider.label} login added.` : `${provider.label} login is already linked. Its name was updated.`);
+    return c.redirect('/account', 303);
+}
+
+function inviteRequiredPage(c) {
+    return page(c, 'Invite needed', (
+        <>
+            <h1>You need an invite</h1>
+            <p>Sign-in is by invite only, and this login is not linked to an account.</p>
+            <p>Ask an owner or an admin for an invite link, and open it to sign in.</p>
+            <p>If you already have an account, sign in with the login you used before. Then add this login from your account page.</p>
+            <p><a href="/">Go home</a></p>
+        </>
+    ), 403);
+}
+
+// POST /logout
+export async function handleLogout(c) {
+    await deleteSession(c.env.DB, getCookie(c, SESSION_COOKIE, 'host'));
+    deleteCookie(c, SESSION_COOKIE, COOKIE_OPTIONS);
+    setFlash(c, 'success', 'Signed out.');
+    return c.redirect('/', 303);
+}
+
+async function exchangeCodeForProfile(c, provider, saved) {
+    const client = { client_id: provider.clientId };
+    const clientAuth = oauth.ClientSecretPost(provider.clientSecret);
+
+    const params = oauth.validateAuthResponse(provider.as, client, new URL(c.req.url).searchParams, saved.state);
+    const response = await oauth.authorizationCodeGrantRequest(
+        provider.as,
+        client,
+        clientAuth,
+        params,
+        redirectUri(c.env, provider),
+        saved.codeVerifier,
+        tokenRequestOptions(provider)
+    );
+    const tokens = await oauth.processAuthorizationCodeResponse(provider.as, client, response);
+    return fetchProfile(provider, tokens.access_token);
+}
+
+function redirectUri(env, provider) {
+    return `https://${env.ADMIN_HOST}/callback/${provider.id}`;
+}
+
+function isValidSavedLogin(saved) {
+    return saved !== null
+        && typeof saved === 'object'
+        && typeof saved.provider === 'string'
+        && typeof saved.state === 'string' && saved.state !== ''
+        && typeof saved.codeVerifier === 'string' && saved.codeVerifier !== ''
+        && (saved.invite === null || (typeof saved.invite === 'string' && TOKEN_PATTERN.test(saved.invite)))
+        && (saved.link === null || Number.isSafeInteger(saved.link));
+}

@@ -1,0 +1,7 @@
+node_modules
+.wrangler
+.dev.vars*
+.env*
+backup*.sql
+public/js/
+.vitest

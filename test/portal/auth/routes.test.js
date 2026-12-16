@@ -1,0 +1,654 @@
+import { expect, test, vi } from 'vitest';
+import * as oauth from 'oauth4webapi';
+import { createSession, getSessionUser } from '../../../src/portal/auth/sessions.js';
+import { findLogin, listLogins, loadAccess, removeLogin } from '../../../src/portal/store/users.js';
+import { removeOwner } from '../../../src/portal/store/members.js';
+import { createPortal } from '../../../src/portal/index.js';
+import { ADMIN_ORIGIN, count, expectErrorRedirect, flashHtml, get, makePortalEnv, post, signIn, withFlashCookie } from '../../helpers/portal.js';
+import { createCommunity } from '../../helpers/communities.js';
+import { inviteState, insertInvite } from '../../helpers/invites.js';
+import { addLoginRow, makeUser } from '../../helpers/users.js';
+import { TOKEN_URLS, PROFILE_URLS, mockProviders } from '../../helpers/provider-api.js';
+
+const portal = createPortal();
+
+// The login data that a start request put into the cookie. `cookie` is "name=value".
+function readSaved(cookie) {
+    return JSON.parse(decodeURIComponent(cookie.split('=')[1]));
+}
+
+// Starts a login and returns what the browser would keep.
+async function begin(env, provider, query = '') {
+    const { response } = await get(env, `/login/${provider}${query}`);
+    const setCookie = response.headers.getSetCookie()[0];
+    const cookie = setCookie.split(';')[0];
+    const location = new URL(response.headers.get('Location'));
+    return { response, setCookie, cookie, location, state: location.searchParams.get('state') };
+}
+
+async function callback(env, provider, { code = 'code-123', state, cookie }) {
+    const query = new URLSearchParams({ ...(code ? { code } : {}), ...(state ? { state } : {}) });
+    return callbackAt(env, `/callback/${provider}?${query}`, cookie);
+}
+
+// Returns the Response with its body unread.
+function callbackAt(env, path, cookie) {
+    const headers = cookie ? { Cookie: cookie } : {};
+    return portal.fetch(new Request(`${ADMIN_ORIGIN}${path}`, { headers }), env);
+}
+
+function errorCalls() {
+    return vi.spyOn(console, 'error').mockImplementation(() => {});
+}
+
+async function assertSignInFailed(response, env, { sessions = 0 } = {}) {
+    expect(response.status).toBe(400);
+    expect((await response.text())).toContain('Try again');
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-session='))).toBe(false);
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM sessions').first()).total).toBe(sessions);
+}
+
+test('startLogin redirects to Twitch with PKCE, state, and an empty scope', async () => {
+    const env = makePortalEnv();
+    const { response, location, state } = await begin(env, 'twitch');
+    expect(response.status).toBe(302);
+    expect(location.origin + location.pathname).toBe('https://id.twitch.tv/oauth2/authorize');
+    const params = location.searchParams;
+    expect(params.get('client_id')).toBe('twitch-client');
+    expect(params.get('redirect_uri')).toBe('https://admin.example.com/callback/twitch');
+    expect(params.get('response_type')).toBe('code');
+    expect(params.get('code_challenge_method')).toBe('S256');
+    expect(params.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(state.length).toBeGreaterThanOrEqual(20);
+    expect(params.has('scope')).toBe(true);
+    expect(params.get('scope')).toBe('');
+});
+
+test('startLogin redirects to Discord with the identify scope', async () => {
+    const { location } = await begin(makePortalEnv(), 'discord');
+    expect(location.origin + location.pathname).toBe('https://discord.com/oauth2/authorize');
+    expect(location.searchParams.get('scope')).toBe('identify');
+    expect(location.searchParams.get('redirect_uri')).toBe('https://admin.example.com/callback/discord');
+});
+
+test('startLogin stores the login in a short-lived __Host- cookie that matches the challenge', async () => {
+    const { setCookie, cookie, location, state } = await begin(makePortalEnv(), 'twitch');
+    for (const part of ['__Host-oauth=', 'Max-Age=600', 'Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax']) {
+        expect(setCookie, part).toContain(part);
+    }
+    const saved = readSaved(cookie);
+    expect(saved.provider).toBe('twitch');
+    expect(saved.state).toBe(state);
+    expect(saved.invite).toBe(null);
+    expect(await oauth.calculatePKCECodeChallenge(saved.codeVerifier)).toBe(location.searchParams.get('code_challenge'));
+});
+
+test('each login start uses a new state and verifier', async () => {
+    const env = makePortalEnv();
+    const first = await begin(env, 'twitch');
+    const second = await begin(env, 'twitch');
+    expect(first.state).not.toBe(second.state);
+    expect(first.cookie).not.toBe(second.cookie);
+});
+
+test('startLogin is a 404 for unknown or disabled providers', async () => {
+    const env = makePortalEnv({ DISCORD_CLIENT_SECRET: undefined });
+    for (const provider of ['discord', 'github', '__proto__']) {
+        const { response } = await get(env, `/login/${provider}`);
+        expect(response.status, provider).toBe(404);
+    }
+});
+
+test('startLogin carries a valid invite token and drops an invalid one', async () => {
+    const env = makePortalEnv();
+    const token = 'A'.repeat(43);
+    const valid = await begin(env, 'twitch', `?invite=${token}`);
+    expect(readSaved(valid.cookie).invite).toBe(token);
+    for (const bad of ['short', '//evil.test', `${token}x`]) {
+        const result = await begin(env, 'twitch', `?invite=${encodeURIComponent(bad)}`);
+        expect(readSaved(result.cookie).invite, bad).toBe(null);
+    }
+});
+
+// Returns the value of the session cookie that a response sets, or null.
+function sessionTokenFrom(response) {
+    const cookie = response.headers.getSetCookie().find((c) => c.startsWith('__Host-session='));
+    return cookie ? cookie.split(';')[0].split('=')[1] : null;
+}
+
+// Signs in through the whole flow. Returns the callback Response.
+async function signInWith(env, provider, { invite } = {}) {
+    const { cookie, state } = await begin(env, provider, invite ? `?invite=${invite}` : '');
+    return callback(env, provider, { state, cookie });
+}
+
+test('a Twitch login for the listed first owner creates a user and a session, and sends the right requests', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    const { calls } = mockProviders();
+    const { cookie, state, location } = await begin(env, 'twitch');
+    const verifier = readSaved(cookie).codeVerifier;
+
+    const response = await callback(env, 'twitch', { state, cookie });
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/');
+
+    const tokenCall = calls.find((c) => c.url === TOKEN_URLS.twitch);
+    const body = new URLSearchParams(tokenCall.body);
+    expect(tokenCall.method).toBe('POST');
+    expect(body.get('grant_type')).toBe('authorization_code');
+    expect(body.get('code')).toBe('code-123');
+    expect(body.get('redirect_uri')).toBe('https://admin.example.com/callback/twitch');
+    expect(body.get('code_verifier')).toBe(verifier);
+    expect(body.get('client_id')).toBe('twitch-client');
+    expect(body.get('client_secret')).toBe('twitch-client-secret');
+    expect(await oauth.calculatePKCECodeChallenge(body.get('code_verifier'))).toBe(location.searchParams.get('code_challenge'));
+
+    const profileCall = calls.find((c) => c.url === PROFILE_URLS.twitch);
+    expect(profileCall.headers.get('Authorization')).toBe('Bearer twitch-access-token');
+    expect(profileCall.headers.get('Client-Id')).toBe('twitch-client');
+
+    const cookies = response.headers.getSetCookie();
+    const sessionCookie = cookies.find((c) => c.startsWith('__Host-session='));
+    for (const part of ['Max-Age=2592000', 'Path=/', 'Secure', 'HttpOnly', 'SameSite=Lax']) {
+        expect(sessionCookie, part).toContain(part);
+    }
+    expect(cookies.some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
+
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect(user.logins[0].provider).toBe('twitch');
+    expect(user.logins[0].providerUserId).toBe('11785491');
+    expect(user.displayName).toBe('Night');
+});
+
+test('Twitch token responses with a scope array are accepted, including a non-empty one', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    mockProviders({ twitch: { token: { json: { access_token: 'a', token_type: 'bearer', expires_in: 10, scope: ['user:read:email', 'openid'] } } } });
+    const { cookie, state } = await begin(env, 'twitch');
+    const response = await callback(env, 'twitch', { state, cookie });
+    expect(response.status).toBe(303);
+});
+
+test('a Discord login works and uses the global name', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'discord:555' });
+    const { calls } = mockProviders();
+    const { cookie, state } = await begin(env, 'discord');
+    const response = await callback(env, 'discord', { state, cookie });
+
+    expect(response.status).toBe(303);
+    const body = new URLSearchParams(calls.find((c) => c.url === TOKEN_URLS.discord).body);
+    expect(body.get('client_secret')).toBe('discord-client-secret');
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect(user.logins[0].provider).toBe('discord');
+    expect(user.displayName).toBe('Night Global');
+});
+
+test('a login that is linked signs in as that user, and updates the name and sign-in time', async () => {
+    const env = makePortalEnv();
+    const user = await makeUser(env.DB, 'twitch', '11785491', 'Old name');
+    await env.DB.prepare("UPDATE logins SET last_login_at = '2000-01-01 00:00:00'").run();
+    mockProviders({ twitch: { profile: { json: { data: [{ id: '11785491', display_name: 'Renamed' }] } } } });
+
+    const response = await signInWith(env, 'twitch');
+
+    expect(response.status).toBe(303);
+    expect((await getSessionUser(env.DB, sessionTokenFrom(response))).id).toBe(user.id);
+    const [login] = await listLogins(env.DB, user.id);
+    expect(login.displayName).toBe('Renamed');
+    expect(login.lastLoginAt).not.toBe('2000-01-01 00:00:00');
+    expect(await count(env, 'users')).toBe(1);
+});
+
+test('a linked login signs in without an invite or OWNER_IDS', async () => {
+    const env = makePortalEnv({ OWNER_IDS: '' });
+    await makeUser(env.DB, 'discord', '555', 'Member');
+    mockProviders();
+    expect((await signInWith(env, 'discord')).status).toBe(303);
+});
+
+test('a login that carried an invite goes back to that invite page, and signs in as the linked user', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'a');
+    const creator = await makeUser(env.DB, 'twitch', '1', 'Creator');
+    const existing = await makeUser(env.DB, 'twitch', '11785491', 'Existing');
+    const { token, hash } = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    mockProviders();
+
+    const response = await signInWith(env, 'twitch', { invite: token });
+
+    expect(response.headers.get('Location')).toBe(`/invite/${token}`);
+    expect((await getSessionUser(env.DB, sessionTokenFrom(response))).id).toBe(existing.id);
+    // Opening the invite page does not use the invite. Pressing Accept does.
+    expect(await inviteState(env.DB, hash)).toBe('unused');
+});
+
+test('a new login with a valid invite creates a user, adds the login, and accepts the invite', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'a');
+    const creator = await makeUser(env.DB, 'twitch', '1', 'Creator');
+    const { token, hash } = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    mockProviders();
+
+    const response = await signInWith(env, 'twitch', { invite: token });
+
+    // The invite is accepted already, so the person goes home and not to the Accept form.
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/');
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect(user.displayName).toBe('Night');
+    expect((await loadAccess(env.DB, user.id)).roles.get('a')).toBe('editor');
+    expect((await loadAccess(env.DB, user.id)).isOwner).toBe(false);
+    expect(await inviteState(env.DB, hash)).toBe('used');
+});
+
+test('a new login with an owner invite creates an owner', async () => {
+    const env = makePortalEnv();
+    const creator = await makeUser(env.DB, 'twitch', '1', 'Creator', { owner: true });
+    const { token } = await insertInvite(env.DB, { role: 'owner', communityId: null, createdBy: creator.id });
+    mockProviders();
+    const response = await signInWith(env, 'twitch', { invite: token });
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect((await loadAccess(env.DB, user.id)).isOwner).toBe(true);
+});
+
+test('a new login is refused without an invite, and nothing is created', async () => {
+    const env = makePortalEnv({ OWNER_IDS: '' });
+    mockProviders();
+    const response = await signInWith(env, 'twitch');
+    const body = await response.text();
+
+    expect(response.status).toBe(403);
+    expect(body).toContain('You need an invite');
+    expect(body).toContain('add this login from your account page');
+    expect(sessionTokenFrom(response)).toBe(null);
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
+    for (const table of ['users', 'logins', 'sessions']) {
+        expect(await count(env, table), table).toBe(0);
+    }
+});
+
+test('a new login is refused with an invite that is used, expired, revoked, or wrong, and nothing is created', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'a');
+    const creator = await makeUser(env.DB, 'twitch', '1', 'Creator');
+    const used = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    await env.DB.prepare("UPDATE invites SET used_at = datetime('now'), used_by = ? WHERE token_hash = ?").bind(creator.id, used.hash).run();
+    const expired = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    await env.DB.prepare("UPDATE invites SET expires_at = datetime('now', '-1 second') WHERE token_hash = ?").bind(expired.hash).run();
+    const revoked = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    await env.DB.prepare('DELETE FROM invites WHERE token_hash = ?').bind(revoked.hash).run();
+    mockProviders();
+
+    for (const token of [used.token, expired.token, revoked.token, 'C'.repeat(43)]) {
+        const response = await signInWith(env, 'twitch', { invite: token });
+        expect(response.status, token).toBe(403);
+        expect(sessionTokenFrom(response)).toBe(null);
+    }
+    expect(await count(env, 'users')).toBe(1);
+    expect(await count(env, 'logins')).toBe(1);
+});
+
+test('the first sign-in of a login listed in OWNER_IDS creates an owner', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'discord:1, twitch:11785491' });
+    mockProviders();
+    const response = await signInWith(env, 'twitch');
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect((await loadAccess(env.DB, user.id)).isOwner).toBe(true);
+});
+
+test('a listed login still becomes the first owner when its invite is not valid', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    mockProviders();
+    const response = await signInWith(env, 'twitch', { invite: 'D'.repeat(43) });
+    expect(response.status).toBe(303);
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect((await loadAccess(env.DB, user.id)).isOwner).toBe(true);
+});
+
+test('OWNER_IDS is ignored once any owner exists', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    await makeUser(env.DB, 'discord', '1', 'Existing owner', { owner: true });
+    mockProviders();
+    const response = await signInWith(env, 'twitch');
+    expect(response.status).toBe(403);
+    expect(await count(env, 'users')).toBe(1);
+    expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
+});
+
+test('a removed owner who is listed in OWNER_IDS does not become an owner again', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    await createCommunity(env.DB, 'a');
+    await makeUser(env.DB, 'discord', '1', 'Other owner', { owner: true });
+    const removed = await makeUser(env.DB, 'twitch', '11785491', 'Removed', { owner: true });
+    await env.DB.prepare("INSERT INTO community_roles VALUES ('a', ?, 'editor')").bind(removed.id).run();
+    await removeOwner(env.DB, removed.id);
+    mockProviders();
+
+    const response = await signInWith(env, 'twitch');
+
+    expect(response.status).toBe(303);
+    const user = await getSessionUser(env.DB, sessionTokenFrom(response));
+    expect(user.id).toBe(removed.id);
+    const access = await loadAccess(env.DB, user.id);
+    expect(access.isOwner).toBe(false);
+    expect(access.roles.get('a')).toBe('editor');
+});
+
+test('a removed owner with no community role is refused when they sign in again', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    await makeUser(env.DB, 'discord', '1', 'Other owner', { owner: true });
+    const removed = await makeUser(env.DB, 'twitch', '11785491', 'Removed', { owner: true });
+    await removeOwner(env.DB, removed.id);
+    mockProviders();
+
+    const response = await signInWith(env, 'twitch');
+
+    expect(response.status).toBe(403);
+    expect(sessionTokenFrom(response)).toBe(null);
+    expect(await count(env, 'users')).toBe(1);
+});
+
+test('a login that was unlinked is refused when someone signs in with it', async () => {
+    const env = makePortalEnv();
+    const user = await makeUser(env.DB, 'discord', '555', 'Member');
+    await addLoginRow(env.DB, user.id, 'twitch', '11785491', 'Member T');
+    expect(await removeLogin(env.DB, user.id, 'twitch', '11785491')).toBe(true);
+    mockProviders();
+
+    const response = await signInWith(env, 'twitch');
+
+    expect(response.status).toBe(403);
+    expect(sessionTokenFrom(response)).toBe(null);
+    expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
+});
+
+test('a login that is not listed in OWNER_IDS is refused', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:999' });
+    mockProviders();
+    const response = await signInWith(env, 'twitch');
+    expect(response.status).toBe(403);
+    expect(await count(env, 'users')).toBe(0);
+});
+
+test('a successful login deletes expired sessions', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const old = await makeUser(env.DB, 'twitch', '50', 'Old');
+    await makeUser(env.DB, 'twitch', '11785491', 'Night');
+    const oldToken = await createSession(env.DB, old.id);
+    await env.DB.prepare("UPDATE sessions SET expires_at = datetime('now', '-1 day')").run();
+    const { cookie, state } = await begin(env, 'twitch');
+    await callback(env, 'twitch', { state, cookie });
+    expect(await getSessionUser(env.DB, oldToken)).toBe(null);
+    expect(await count(env, 'sessions')).toBe(1);
+});
+
+// Adding a login to an account.
+
+async function beginLink(env, provider, sessionCookie) {
+    const { response } = await get(env, `/account/link/${provider}`, { cookie: sessionCookie });
+    const location = response.headers.get('Location');
+    const oauthCookie = response.headers.getSetCookie()[0]?.split(';')[0];
+    return { response, oauthCookie, state: location ? new URL(location).searchParams.get('state') : null };
+}
+
+test('starting a link needs a signed-in user', async () => {
+    const env = makePortalEnv();
+    const { response } = await get(env, '/account/link/twitch');
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/');
+    expect(response.headers.getSetCookie().length).toBe(0);
+});
+
+test('starting a link stores the user in the login cookie and goes to the provider', async () => {
+    const env = makePortalEnv();
+    const { user, cookie } = await signIn(env, { provider: 'discord' });
+    const { response, oauthCookie } = await beginLink(env, 'twitch', cookie);
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location').startsWith('https://id.twitch.tv/oauth2/authorize')).toBe(true);
+    const saved = readSaved(oauthCookie);
+    expect(saved.link).toBe(user.id);
+    expect(saved.invite).toBe(null);
+});
+
+test('a normal login start stores no link user and sends no extra authorize parameters', async () => {
+    for (const provider of ['twitch', 'discord']) {
+        const { cookie, location } = await begin(makePortalEnv(), provider);
+        expect(readSaved(cookie).link, provider).toBe(null);
+        expect(location.searchParams.has('force_verify'), provider).toBe(false);
+        expect(location.searchParams.has('prompt'), provider).toBe(false);
+    }
+});
+
+test('starting a link makes the provider ask the person again', async () => {
+    const env = makePortalEnv();
+    const { cookie } = await signIn(env, { provider: 'discord' });
+    const twitch = await get(env, '/account/link/twitch', { cookie });
+    expect(new URL(twitch.response.headers.get('Location')).searchParams.get('force_verify')).toBe('true');
+
+    const other = await signIn(env, { provider: 'twitch' });
+    const discord = await get(env, '/account/link/discord', { cookie: other.cookie });
+    expect(new URL(discord.response.headers.get('Location')).searchParams.get('prompt')).toBe('consent');
+});
+
+test('a link flow adds the login to the signed-in user, without a new session', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const { user, cookie: sessionCookie } = await signIn(env, { provider: 'discord', name: 'On Discord' });
+    const { oauthCookie, state } = await beginLink(env, 'twitch', sessionCookie);
+
+    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${sessionCookie}` });
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/account');
+    expect(sessionTokenFrom(response)).toBe(null);
+    expect((await listLogins(env.DB, user.id)).map((login) => [login.provider, login.providerUserId])).toEqual([
+        ['discord', user.providerUserId],
+        ['twitch', '11785491'],
+    ]);
+    expect(await count(env, 'users')).toBe(1);
+});
+
+test('a link flow refuses a login that belongs to another user', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const other = await makeUser(env.DB, 'twitch', '11785491', 'Other');
+    const { user, cookie: sessionCookie } = await signIn(env, { provider: 'discord' });
+    const { oauthCookie, state } = await beginLink(env, 'twitch', sessionCookie);
+
+    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${sessionCookie}` });
+
+    await expectErrorRedirect(env, sessionCookie, { response }, '/account', 'That Twitch login already belongs to another account. It cannot be added here.');
+    expect((await findLogin(env.DB, 'twitch', '11785491'))).toEqual({ userId: other.id });
+    expect((await listLogins(env.DB, user.id)).length).toBe(1);
+});
+
+test('a link flow for a login the user already has changes nothing but the name', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const { user, cookie: sessionCookie } = await signIn(env, { provider: 'twitch', name: 'Old' });
+    await env.DB.prepare("UPDATE logins SET provider_user_id = '11785491'").run();
+    const { oauthCookie, state } = await beginLink(env, 'twitch', sessionCookie);
+
+    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${sessionCookie}` });
+
+    expect(response.status).toBe(303);
+    const logins = await listLogins(env.DB, user.id);
+    expect(logins.length).toBe(1);
+    expect(logins[0].displayName).toBe('Night');
+});
+
+test('a link flow fails if the session ended or belongs to someone else', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    errorCalls();
+    const first = await signIn(env, { provider: 'discord' });
+    const second = await signIn(env, { provider: 'discord' });
+    const attempts = [
+        // Signed out in the meantime.
+        { link: first.cookie, send: '' },
+        // Another user is signed in at the callback.
+        { link: first.cookie, send: second.cookie },
+    ];
+    for (const { link, send } of attempts) {
+        const { oauthCookie, state } = await beginLink(env, 'twitch', link);
+        const cookie = send === '' ? oauthCookie : `${oauthCookie}; ${send}`;
+        await assertSignInFailed(await callback(env, 'twitch', { state, cookie }), env, { sessions: 2 });
+    }
+    expect(await count(env, 'logins')).toBe(2);
+});
+
+test('the link flow does not let a normal login cookie add a login', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const owner = await signIn(env, { provider: 'discord' });
+    const { cookie, state } = await begin(env, 'twitch');
+    // A normal flow (link is null) while signed in: the login is not linked, so it is refused.
+    const response = await callback(env, 'twitch', { state, cookie: `${cookie}; ${owner.cookie}` });
+    expect(response.status).toBe(403);
+    expect((await listLogins(env.DB, owner.user.id)).length).toBe(1);
+});
+
+test('a state mismatch fails and sends no request to the provider', async () => {
+    const env = makePortalEnv();
+    const { calls } = mockProviders();
+    errorCalls();
+    const { cookie } = await begin(env, 'twitch');
+    const response = await callback(env, 'twitch', { state: 'not-the-state', cookie });
+    await assertSignInFailed(response, env);
+    expect(calls.length).toBe(0);
+});
+
+test('a missing state fails', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    errorCalls();
+    const { cookie } = await begin(env, 'twitch');
+    await assertSignInFailed(await callback(env, 'twitch', { cookie }), env);
+});
+
+test('an error response from the provider fails, and the log has no secret or code', async () => {
+    const env = makePortalEnv();
+    const { calls } = mockProviders();
+    const errors = errorCalls();
+    const { cookie, state } = await begin(env, 'twitch');
+    const response = await callbackAt(
+        env,
+        `/callback/twitch?error=access_denied&error_description=The+user+denied&code=the-auth-code&state=${state}`,
+        cookie
+    );
+    await assertSignInFailed(response, env);
+    expect(calls.length).toBe(0);
+    expect(errors.mock.calls.length).toBe(1);
+    const logged = JSON.stringify(errors.mock.calls[0]);
+    expect(logged).not.toContain('twitch-client-secret');
+    expect(logged).not.toContain('the-auth-code');
+});
+
+test('a missing, broken, or wrong-provider login cookie fails', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    errorCalls();
+    const twitch = await begin(env, 'twitch');
+    const discord = await begin(env, 'discord');
+    const attempts = [
+        { state: twitch.state, cookie: undefined },
+        { state: twitch.state, cookie: '__Host-oauth=garbage' },
+        { state: twitch.state, cookie: '__Host-oauth=' },
+        { state: twitch.state, cookie: discord.cookie },
+    ];
+    for (const attempt of attempts) {
+        await assertSignInFailed(await callback(env, 'twitch', attempt), env);
+    }
+});
+
+test('a login cookie with the wrong shape fails', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    errorCalls();
+    const { state } = await begin(env, 'twitch');
+    const shapes = [
+        { provider: 'twitch', state, codeVerifier: '', invite: null },
+        { provider: 'twitch', state, codeVerifier: 'v', invite: '//evil.test' },
+        { provider: 'twitch', state: 5, codeVerifier: 'v', invite: null },
+        null,
+        'text',
+    ];
+    for (const shape of shapes) {
+        const cookie = `__Host-oauth=${encodeURIComponent(JSON.stringify(shape))}`;
+        await assertSignInFailed(await callback(env, 'twitch', { state, cookie }), env);
+    }
+});
+
+test('an error from the token endpoint fails', async () => {
+    const env = makePortalEnv();
+    mockProviders({ twitch: { token: { status: 400, json: { error: 'invalid_grant', error_description: 'bad code' } } } });
+    errorCalls();
+    const { cookie, state } = await begin(env, 'twitch');
+    await assertSignInFailed(await callback(env, 'twitch', { state, cookie }), env);
+});
+
+test('a failing user-info request fails the login', async () => {
+    const env = makePortalEnv();
+    mockProviders({ twitch: { profile: { status: 500, json: { message: 'oops' } } } });
+    errorCalls();
+    const { cookie, state } = await begin(env, 'twitch');
+    await assertSignInFailed(await callback(env, 'twitch', { state, cookie }), env);
+    expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM users').first()).total).toBe(0);
+});
+
+test('an unusable user-info answer fails the login', async () => {
+    const env = makePortalEnv();
+    mockProviders({ discord: { profile: { json: { id: 'not-a-number', username: 'x' } } } });
+    errorCalls();
+    const { cookie, state } = await begin(env, 'discord');
+    await assertSignInFailed(await callback(env, 'discord', { state, cookie }), env);
+});
+
+test('the callback is a 404 for unknown providers', async () => {
+    const env = makePortalEnv();
+    const { response } = await get(env, '/callback/github?code=x&state=y');
+    expect(response.status).toBe(404);
+});
+
+test('logout deletes the session and clears the cookie', async () => {
+    const env = makePortalEnv();
+    const { cookie, token } = await signIn(env, {});
+
+    const { response } = await post(env, '/logout', { cookie });
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/');
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-session=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(await getSessionUser(env.DB, token)).toBe(null);
+    expect(await count(env, 'sessions')).toBe(0);
+});
+
+test('signing in, adding a login, and signing out each show a message on the next page', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    mockProviders();
+    const signedIn = await signInWith(env, 'twitch');
+    const sessionCookie = `__Host-session=${sessionTokenFrom(signedIn)}`;
+    const home = await get(env, '/', { cookie: withFlashCookie(sessionCookie, signedIn) });
+    expect(home.body).toContain(flashHtml('success', 'Signed in.'));
+
+    const { oauthCookie, state } = await beginLink(env, 'discord', sessionCookie);
+    const linked = await callback(env, 'discord', { state, cookie: `${oauthCookie}; ${sessionCookie}` });
+    const account = await get(env, '/account', { cookie: withFlashCookie(sessionCookie, linked) });
+    expect(account.body).toContain(flashHtml('success', 'Discord login added.'));
+
+    const loggedOut = await post(env, '/logout', { cookie: sessionCookie });
+    const after = await get(env, '/', { cookie: withFlashCookie('', loggedOut.response) });
+    expect(after.body).toContain(flashHtml('success', 'Signed out.'));
+});
+
+test('a failed sign-in is a 400 with an error flash and no flash cookie', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await callbackAt(env, '/callback/twitch?code=x&state=y', undefined);
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain(flashHtml('error', 'We could not sign you in.'));
+    expect(withFlashCookie('', response)).toBe('');
+});

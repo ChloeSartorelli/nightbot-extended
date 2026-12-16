@@ -1,0 +1,57 @@
+/* The Content-Security-Policy does not allow inline styles, so all CSS is in this file. */
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #f5f5f7; }
+a { color: #0b57d0; }
+main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+h1 { margin-top: 0; font-size: 1.6rem; }
+h2 { margin-top: 2rem; font-size: 1.2rem; }
+.site-header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; background: #fff; border-bottom: 1px solid #d8d8dc; }
+.site-header nav { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+.brand { font-weight: 700; text-decoration: none; color: inherit; }
+.user { color: #555; }
+table { width: 100%; border-collapse: collapse; background: #fff; }
+th, td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid #e4e4e8; vertical-align: middle; }
+th { font-size: 0.85rem; color: #555; }
+form { margin: 0; }
+form.stacked { display: grid; gap: 0.75rem; max-width: 24rem; margin: 1rem 0; }
+label { display: grid; gap: 0.25rem; font-weight: 600; }
+label.check { display: inline-flex; gap: 0.5rem; align-items: center; }
+input, select, textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #767680; border-radius: 4px; background: #fff; }
+button, .button { display: inline-block; font: inherit; padding: 0.4rem 0.9rem; border: 1px solid #0b57d0; border-radius: 4px; background: #0b57d0; color: #fff; text-decoration: none; cursor: pointer; }
+button:disabled { opacity: 0.6; cursor: progress; }
+button.secondary { background: #fff; color: #0b57d0; }
+button.danger { border-color: #b3261e; background: #b3261e; }
+.site-header button { padding: 0.2rem 0.6rem; background: #fff; color: #0b57d0; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+.error { margin: 0; color: #b3261e; font-weight: 600; }
+.error-summary { margin: 1rem 0; padding: 0.75rem 1rem; border: 1px solid #e0a8a4; border-radius: 4px; background: #fdecea; color: #8c1d18; }
+.error-summary p { margin: 0 0 0.25rem; font-weight: 600; }
+.error-summary ul { margin: 0; padding-left: 1.25rem; }
+.error-summary a { color: inherit; }
+.flash { margin: 1rem 0; padding: 0.75rem 1rem; border-radius: 4px; }
+.flash.success { border: 1px solid #b8d4b8; background: #eaf6ea; color: #1b4d1b; }
+.flash.error { border: 1px solid #e0a8a4; background: #fdecea; color: #8c1d18; font-weight: 600; }
+.notice { padding: 0.75rem 1rem; border: 1px solid #b8d4b8; border-radius: 4px; background: #eaf6ea; }
+pre { padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid #d8d8dc; border-radius: 4px; }
+.muted { color: #666; }
+form.stacked.wide { max-width: 40rem; }
+form.search { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 1rem 0; }
+form.search input { flex: 1 1 12rem; }
+td.wrap, p.wrap { overflow-wrap: anywhere; }
+td.actions { white-space: nowrap; }
+.pager { display: flex; gap: 1rem; }
+button.chip { display: inline-flex; max-width: 100%; min-height: 1.5rem; gap: 0.35rem; align-items: center; padding: 0 0.5rem 0 0; border: 1px solid #767680; border-radius: 999px; background: #fff; color: inherit; font: inherit; text-align: left; overflow-wrap: break-word; cursor: help; }
+button.chip:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
+.chip-mark { display: inline-block; min-width: 1.4rem; padding: 0 0.3rem; border-radius: 999px 0 0 999px; background: #e4e4e8; color: #333; font-size: 0.75rem; font-weight: 700; text-align: center; }
+.chip-name { min-width: 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.banner { padding: 0.5rem 1rem; border: 1px solid #e0c36a; border-radius: 4px; background: #fff4d6; }
+.plain { margin: 0; padding-left: 0; list-style: none; }
+.features { margin-bottom: 1rem; }
+.features li { margin: 0.4rem 0; }
+.table-wrap { overflow-x: auto; }
+td label { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; font-weight: 400; }
+.tag { padding: 0 0.4rem; border: 1px solid #767680; border-radius: 4px; font-size: 0.8rem; font-weight: 700; }
+/* The tooltip of a name chip. It is a popover, so it shows in the top layer and a scroll box cannot clip it. */
+.chip-tip { width: max-content; max-width: min(24rem, 90vw); margin: 0; inset: auto; padding: 0.25rem 0.5rem; border: 0; border-radius: 4px; background: #222; color: #fff; font-size: 0.8rem; overflow-wrap: normal; white-space: pre-line; }
+.plain code { overflow-wrap: anywhere; }

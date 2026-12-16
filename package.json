@@ -1,0 +1,31 @@
+{
+  "name": "nightbot-api",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.19.0 || ^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "build:client": "esbuild src/client/portal.js --bundle --minify --format=esm --outfile=public/js/portal.js",
+    "test": "vitest run",
+    "deploy": "wrangler deploy",
+    "db:migrate": "wrangler d1 migrations apply DB --remote",
+    "db:export": "wrangler d1 export nightbot-api --remote --output backup.sql"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@floating-ui/dom": "^1.8.0",
+    "@msw/cloudflare": "^0.2.0",
+    "@vitest/browser-playwright": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "htmx.org": "^2.0.11",
+    "msw": "^3.0.11",
+    "playwright": "^1.66.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4"
+  },
+  "dependencies": {
+    "hono": "^5.0.3",
+    "oauth4webapi": "^3.8.9"
+  }
+}

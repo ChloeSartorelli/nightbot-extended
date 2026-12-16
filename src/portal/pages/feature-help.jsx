@@ -1,0 +1,141 @@
+// The setup and usage pages of a feature. They are built from the feature's `commands`.
+// They open when the feature is off, so people can set up Nightbot before they turn it on.
+import { notFoundPage, page, table } from './layout.jsx';
+import { isFeatureEnabled } from '../../features/settings.js';
+
+const DASHBOARD_URL = 'https://nightbot.tv/commands/custom';
+
+// Nightbot names for the two userlevels, with the description from the Nightbot documentation.
+const EVERYONE = { value: 'everyone', description: 'Normal User', alias: '!botapi' };
+const MODERATOR = { value: 'moderator', description: 'Channel Moderator', alias: '!botapi-mod' };
+
+const NO_COMMANDS = <p>This feature has no chat commands.</p>;
+
+// The Nightbot settings of one command.
+function nightbotSettings(name, command) {
+    const level = command.modOnly ? MODERATOR : EVERYONE;
+    const message = command.query ? `action=${name}&${command.query}` : `action=${name}`;
+    const userlevelFlag = command.modOnly ? ` -ul=${level.value}` : '';
+    const chatName = `!${name}`;
+    return {
+        chatName,
+        message,
+        level,
+        chatLine: `!commands add ${chatName} -a=${level.alias}${userlevelFlag} ${message}`,
+    };
+}
+
+// Returns the feature of the request, or null when there is none.
+function findFeature(c) {
+    const features = c.get('features');
+    const id = c.req.param('id');
+    return Object.hasOwn(features, id) ? features[id] : null;
+}
+
+// A banner for the top of the page when the feature is off for this community.
+async function offBanner(c, feature) {
+    const community = c.get('community');
+    if (await isFeatureEnabled(c.env.DB, community.id, feature.id)) {
+        return null;
+    }
+    return (
+        <p class="banner">
+            {feature.label} is off for this community. An admin or owner can turn it on from the{' '}
+            <a href={`/c/${community.id}`}>community page</a>.
+        </p>
+    );
+}
+
+function commandList(feature) {
+    return Object.entries(feature.commands ?? {});
+}
+
+// GET /c/:community/features/:id/setup
+export async function showFeatureSetup(c) {
+    const feature = findFeature(c);
+    if (!feature) {
+        return notFoundPage(c);
+    }
+    const banner = await offBanner(c, feature);
+    const commands = commandList(feature).map(([name, command]) => nightbotSettings(name, command));
+    if (commands.length === 0) {
+        return page(c, `Set up ${feature.label}`, (
+            <>
+                <h1>Set up {feature.label}</h1>
+                {banner}
+                {NO_COMMANDS}
+            </>
+        ));
+    }
+
+    const rows = commands.map((command) => (
+        <tr>
+            <td><code>{command.chatName}</code></td>
+            <td><code>{command.message}</code></td>
+            <td><code>{command.level.value}</code> ({command.level.description})</td>
+            <td><code>{command.level.alias}</code></td>
+        </tr>
+    ));
+    const chatLines = commands.map((command) => <li><code>{command.chatLine}</code></li>);
+
+    return page(c, `Set up ${feature.label}`, (
+        <>
+            <h1>Set up {feature.label}</h1>
+            {banner}
+            <p>
+                The base commands <code>!botapi</code> (userlevel <code>everyone</code>) and{' '}
+                <code>!botapi-mod</code> (userlevel <code>moderator</code>) must already exist in Nightbot.
+                An owner adds them once when the community is created.
+            </p>
+            <p>
+                Add these commands in each Nightbot command list that should use this feature.
+            </p>
+
+            <h2>In the Nightbot dashboard</h2>
+            <ol>
+                <li>Open <a href={DASHBOARD_URL}>Commands, then Custom</a> in the Nightbot dashboard.</li>
+                <li>Click the Add Command button.</li>
+                <li>Fill in Command, Message, Userlevel, and Alias with the values in the table. Leave Cooldown as it is.</li>
+                <li>Save the command. Repeat for each row.</li>
+            </ol>
+            {table(['Command', 'Message', 'Userlevel', 'Alias'], rows)}
+            <p>Alias is the base command to run. Message is the text that Nightbot sends to that base command.</p>
+
+            <h2>In chat</h2>
+            <p>You can also add these commands by typing each line in Nightbot chat. Never create the base commands (<code>!botapi</code> and <code>!botapi-mod</code>) in chat. Chat is public, so the command would show the secret.</p>
+            <ul class="plain">{chatLines}</ul>
+        </>
+    ));
+}
+
+// GET /c/:community/features/:id/usage
+export async function showFeatureUsage(c) {
+    const feature = findFeature(c);
+    if (!feature) {
+        return notFoundPage(c);
+    }
+    const banner = await offBanner(c, feature);
+    const sections = commandList(feature).map(([, command]) => {
+        const exampleRows = command.examples.map((example) => (
+            <tr>
+                <td><code>{example.input}</code></td>
+                <td>{example.reply}</td>
+            </tr>
+        ));
+        return (
+            <section>
+                <h2><code>{command.usage}</code></h2>
+                <p>Who can use it: {command.modOnly ? 'moderators only' : 'everyone'}.</p>
+                <p>{command.description}</p>
+                {exampleRows.length > 0 ? table(['You type', 'The bot replies'], exampleRows) : null}
+            </section>
+        );
+    });
+    return page(c, `Use ${feature.label}`, (
+        <>
+            <h1>Use {feature.label}</h1>
+            {banner}
+            {sections.length > 0 ? sections : NO_COMMANDS}
+        </>
+    ));
+}
