@@ -5,7 +5,7 @@ import { Form, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, rol
 import { flashHtml, get, htmxConfigFrom, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
 
-const BANNER = 'OWNER_IDS is no longer needed. Set OWNER_IDS to an empty string in wrangler.jsonc and deploy again.';
+const BANNER = 'OWNER_IDS is no longer needed. Delete the OWNER_IDS secret.';
 
 test('owners see the OWNER_IDS banner at the top of the main content while OWNER_IDS is set', async () => {
     const env = makePortalEnv({ OWNER_IDS: 'twitch:1' });
@@ -29,6 +29,13 @@ test('the OWNER_IDS banner is hidden when OWNER_IDS is empty, and from people wh
     const editor = await signIn(env, { roles: { main: 'editor' } });
     expect((await get(env, '/c/main', { cookie: editor.cookie })).body).not.toContain('OWNER_IDS');
     expect((await get(env, '/')).body).not.toContain('OWNER_IDS');
+});
+
+test('the OWNER_IDS banner is hidden when OWNER_IDS is not set at all', async () => {
+    const env = makePortalEnv();
+    delete env.OWNER_IDS;
+    const owner = await signIn(env, { owner: true });
+    expect((await get(env, '/', { cookie: owner.cookie })).body).not.toContain('OWNER_IDS');
 });
 
 test('only owners see the owner links, and the header shows the names and a sign-out button', async () => {

@@ -42,7 +42,6 @@ Replace `admin.YOURDOMAIN` with your real admin hostname. Keep the client secret
 - Replace `REPLACE_WITH_YOUR_DATABASE_ID` with the database ID.
 - In `routes`, replace `bot.example.com` and `admin.example.com` with your real hostnames.
 - Set `BOT_HOST` and `ADMIN_HOST` under `vars` to the same hostnames.
-- Leave `OWNER_IDS` empty for now.
 - Leave `assets` and `triggers` as they are:
   - `assets` serves the static files in `public/`.
   - `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due.
@@ -74,7 +73,7 @@ Set the secrets for each login app you registered:
 - `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`
 - `DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`
 
-A login button shows only when both secrets for that provider are set.
+A login button shows only when both secrets for that provider are set. Step i adds one more secret, `OWNER_IDS`.
 
 - Option A: dashboard. Worker -> Settings -> Variables and Secrets -> Add. Type: Secret.
 - Option B: CLI. Run `npx wrangler secret put TWITCH_CLIENT_ID`, then paste the value. Repeat for each secret.
@@ -96,15 +95,14 @@ In the dashboard, open the Worker -> Settings -> Domains & Routes. Check that bo
 
 ### i. Make yourself the first system owner
 
-Sign-in is by invite only (see [People and roles](01_people-and-roles.md)), so the first system owner needs a way in. `OWNER_IDS` is that way. It is only read while nobody is a system owner.
+Sign-in is by invite only (see [People and roles](01_people-and-roles.md)), so the first system owner needs a way in. `OWNER_IDS` is that way. It is a secret. Set it the same way as the others in step g. It is only read while nobody is a system owner.
 
 1. Find your user ID for the login you want to use:
    - Discord: in Discord, open Settings -> Advanced and turn on Developer Mode. Then right-click your name and choose Copy User ID.
    - Twitch: Twitch has no page for this. Use the Twitch CLI (`twitch api get users -q login=YOURNAME`), or a user ID lookup site that you trust. Use the `id` value, not your login name.
-2. In `wrangler.jsonc`, set `OWNER_IDS` to `"twitch:12345"` or `"discord:67890"`. For more than one, separate them with commas: `"twitch:12345,discord:67890"`. This is a variable, not a secret.
-3. Commit, push, and deploy again.
-4. Open `https://admin.YOURDOMAIN` and sign in with that login. You are now a system owner.
-5. **After your first sign-in, set `OWNER_IDS` to an empty string in `wrangler.jsonc` and deploy again.** `OWNER_IDS` is ignored once any system owner exists, but the portal shows system owners a banner until you clear it.
+2. Set the secret `OWNER_IDS` to `twitch:12345` or `discord:67890` (see step g). For more than one, separate them with commas: `twitch:12345,discord:67890`. A secret takes effect straight away, so you do not need to deploy again.
+3. Open `https://admin.YOURDOMAIN` and sign in with that login. You are now a system owner.
+4. **After your first sign-in, delete the `OWNER_IDS` secret.** Dashboard: Worker -> Settings -> Variables and Secrets -> delete. CLI: `npx wrangler secret delete OWNER_IDS`. `OWNER_IDS` is ignored once any system owner exists, but the portal shows system owners a banner until you delete it.
 
 To add more system owners, use System owners -> Invite a system owner in the portal.
 

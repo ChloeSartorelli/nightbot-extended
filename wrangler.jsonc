@@ -15,9 +15,7 @@
   "vars": {
     // The portal is served on ADMIN_HOST. The Nightbot API is served on every other hostname.
     "ADMIN_HOST": "admin.example.com",
-    "BOT_HOST": "bot.example.com",
-    // Comma-separated owners, for example "twitch:12345,discord:67890". See docs/00_setup.md, step i.
-    "OWNER_IDS": ""
+    "BOT_HOST": "bot.example.com"
   },
 
   // Builds public/js/portal.js from src/client before `wrangler deploy` and `wrangler dev`.

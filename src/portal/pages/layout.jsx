@@ -105,7 +105,7 @@ function ownerIdsBanner(c) {
     if (!isSet || !c.get('access')?.isOwner) {
         return null;
     }
-    return <p class="banner">OWNER_IDS is no longer needed. Set OWNER_IDS to an empty string in wrangler.jsonc and deploy again.</p>;
+    return <p class="banner">OWNER_IDS is no longer needed. Delete the OWNER_IDS secret.</p>;
 }
 
 export function page(c, title, body, status = 200) {
