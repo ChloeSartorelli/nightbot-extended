@@ -94,6 +94,8 @@ Return a `Response`, for example `page(...)` or `c.redirect(url, 303)`, or throw
 
 Every table that holds community data must have a `community_id` column with `REFERENCES communities (id) ON DELETE CASCADE`, so that deleting a community deletes its data. Scope every query by `community.id` and use bound parameters.
 
+Community names are unique. The comparison ignores the case of A-Z only (SQLite `NOCASE`).
+
 All timestamps are UTC text from `datetime('now')`, for example `2026-12-01 09:30:00`.
 
 Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, and `invites.token_hash`.

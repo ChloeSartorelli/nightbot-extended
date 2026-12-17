@@ -5,6 +5,7 @@ import { pruneUsersWithoutAccess } from './users.js';
 export const MAX_NAME_LENGTH = 100;
 
 const NAME_ERROR = `The name must be 1 to ${MAX_NAME_LENGTH} characters.`;
+const DUPLICATE_ERROR = 'A community with that name already exists.';
 
 // Returns the cleaned name in NFC form, or null if it is empty or too long.
 export function cleanName(value) {
@@ -74,12 +75,38 @@ async function takenIds(db, base) {
     return new Set(results.map((row) => row.id));
 }
 
-// Makes the ID from the name. A second community with the same name gets "-2", and so on.
-// Returns { id, name, secret } or { error }. `name` is the cleaned name. The secret cannot be read again, only replaced.
+// Returns true if another community has this name, ignoring A-Z case. `exceptId` is a community to skip.
+async function nameIsTaken(db, name, exceptId = null) {
+    const row = await db
+        .prepare('SELECT 1 AS found FROM communities WHERE name = ? COLLATE NOCASE AND id IS NOT ?')
+        .bind(name, exceptId)
+        .first();
+    return row !== null;
+}
+
+// Runs the statement and returns its result, or null if the unique index on the name rejects it.
+// Another request can add the name after nameIsTaken() ran.
+async function runUnlessNameClash(statement) {
+    try {
+        return await statement.run();
+    } catch (error) {
+        if (String(error?.message).includes('UNIQUE constraint failed: communities.name')) {
+            return null;
+        }
+        throw error;
+    }
+}
+
+// Makes the ID from the name. If that ID is taken, for example by "A!" and "A?", it adds "-2", and so on.
+// Returns { id, name, secret } or { error }. `name` is the cleaned name. The error is for a bad name or
+// for a name that another community has (ignoring A-Z case). The secret cannot be read again, only replaced.
 export async function createCommunity(db, name) {
     const cleaned = cleanName(name);
     if (cleaned === null) {
         return { error: NAME_ERROR };
+    }
+    if (await nameIsTaken(db, cleaned)) {
+        return { error: DUPLICATE_ERROR };
     }
     const base = slugFromName(cleaned);
     const taken = await takenIds(db, base);
@@ -90,10 +117,13 @@ export async function createCommunity(db, name) {
             continue;
         }
         // Another request can take the ID after the check above. Then no row is added, and the next ID is tried.
-        const result = await db
-            .prepare('INSERT INTO communities (id, name, secret_hash) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING')
-            .bind(id, cleaned, hash)
-            .run();
+        const result = await runUnlessNameClash(
+            db.prepare('INSERT INTO communities (id, name, secret_hash) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING')
+                .bind(id, cleaned, hash)
+        );
+        if (result === null) {
+            return { error: DUPLICATE_ERROR };
+        }
         if (result.meta.changes === 1) {
             return { id, name: cleaned, secret };
         }
@@ -101,14 +131,20 @@ export async function createCommunity(db, name) {
     return { error: 'The portal could not make an ID from that name. Try a different name.' };
 }
 
-// Returns { name } with the cleaned name, { error } if the name is not valid, or { notFound: true }
-// if there is no such community.
+// Returns { name } with the cleaned name, { error } if the name is not valid or another community has it
+// (ignoring A-Z case), or { notFound: true } if there is no such community.
 export async function renameCommunity(db, id, name) {
     const cleaned = cleanName(name);
     if (cleaned === null) {
         return { error: NAME_ERROR };
     }
-    const result = await db.prepare('UPDATE communities SET name = ? WHERE id = ?').bind(cleaned, id).run();
+    if (await nameIsTaken(db, cleaned, id)) {
+        return { error: DUPLICATE_ERROR };
+    }
+    const result = await runUnlessNameClash(db.prepare('UPDATE communities SET name = ? WHERE id = ?').bind(cleaned, id));
+    if (result === null) {
+        return { error: DUPLICATE_ERROR };
+    }
     return result.meta.changes === 1 ? { name: cleaned } : { notFound: true };
 }
 

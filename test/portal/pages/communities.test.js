@@ -66,14 +66,24 @@ test('creating a community shows the Nightbot command with its secret, once', as
     expect(secretFrom((await get(env, '/communities', { cookie })).body)).toBe(null);
 });
 
-test('creating two communities with the same name gives them different IDs', async () => {
+test('creating two communities with names that make the same slug gives them different IDs', async () => {
     const { env, cookie } = await ownerEnv();
-    await post(env, '/communities/create', { cookie, form: { name: 'Same' } });
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'Same' } });
+    await post(env, '/communities/create', { cookie, form: { name: 'A!' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'A?' } });
     expect(response.status).toBe(200);
-    expect(await communityName(env, 'same')).toBe('Same');
-    expect(await communityName(env, 'same-2')).toBe('Same');
-    expect(body).toContain('<span class="muted">same-2</span>');
+    expect(await communityName(env, 'a')).toBe('A!');
+    expect(await communityName(env, 'a-2')).toBe('A?');
+    expect(body).toContain('<span class="muted">a-2</span>');
+});
+
+test('creating a community with a name that is taken shows the error next to the name', async () => {
+    const { env, cookie } = await ownerEnv();
+    await post(env, '/communities/create', { cookie, form: { name: 'Kiwi' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'kiwi' } });
+    expect(response.status).toBe(400);
+    expectFieldError(body, { inputId: 'create-name', label: 'Name', message: 'A community with that name already exists.' });
+    expect(inputTag(body, 'create-name')).toContain('value="kiwi"');
+    expect(await count(env, 'communities')).toBe(1);
 });
 
 test('creating a community with a bad name shows the error next to the name', async () => {
@@ -114,6 +124,17 @@ describe('renaming', () => {
         // The other community is not affected.
         expect(inputTag(body, 'rename-other')).not.toContain('aria-invalid');
         expect(inputTag(body, 'rename-other')).toContain('value="Name of other"');
+        expect(await communityName(env, 'main')).toBe('Name of main');
+    });
+
+    test('with a name that another community has shows the error next to that community\'s name field', async () => {
+        const { env, cookie } = await ownerEnv();
+        await createCommunity(env.DB, 'main');
+        await createCommunity(env.DB, 'other');
+        const { response, body } = await post(env, '/communities/main/rename', { cookie, form: { name: 'name of OTHER' } });
+        expect(response.status).toBe(400);
+        expectFieldError(body, { inputId: 'rename-main', label: 'New name for Name of main', message: 'A community with that name already exists.' });
+        expect(inputTag(body, 'rename-main')).toContain('value="name of OTHER"');
         expect(await communityName(env, 'main')).toBe('Name of main');
     });
 

@@ -55,10 +55,10 @@ test('createCommunity rejects bad names', async () => {
 test('createCommunity adds a number to an ID that is taken', async () => {
     const db = env.DB;
     const ids = [];
-    for (let i = 0; i < 3; i++) {
-        ids.push((await createCommunity(db, 'Same Name')).id);
+    for (const name of ['Same Slug', 'Same-Slug', 'same slug!']) {
+        ids.push((await createCommunity(db, name)).id);
     }
-    expect(ids).toEqual(['same-name', 'same-name-2', 'same-name-3']);
+    expect(ids).toEqual(['same-slug', 'same-slug-2', 'same-slug-3']);
 });
 
 test('createCommunity adds a number when a differently named community has the ID', async () => {
@@ -78,36 +78,53 @@ test('createCommunity fills a gap in the numbers', async () => {
     const db = env.DB;
     await insertCommunity(db, 'a');
     await insertCommunity(db, 'a-3');
-    expect((await createCommunity(db, 'A')).id).toBe('a-2');
-    expect((await createCommunity(db, 'A')).id).toBe('a-4');
+    expect((await createCommunity(db, 'A!')).id).toBe('a-2');
+    expect((await createCommunity(db, 'A?')).id).toBe('a-4');
 });
 
 test('createCommunity keeps a long ID within the limit when it adds a number', async () => {
     const db = env.DB;
-    const name = 'a'.repeat(60);
-    const first = await createCommunity(db, name);
-    const second = await createCommunity(db, name);
+    const first = await createCommunity(db, 'a'.repeat(60));
+    const second = await createCommunity(db, 'a'.repeat(59));
     expect(first.id).toBe('a'.repeat(29));
     expect(second.id).toBe(`${'a'.repeat(29)}-2`);
     expect(SLUG_PATTERN.test(second.id)).toBe(true);
 });
 
-test('createCommunity tries the next ID when another request takes the ID first', async () => {
-    const real = env.DB;
+test('createCommunity rejects a name that is taken, in any case', async () => {
+    const db = env.DB;
+    await createCommunity(db, 'Kiwi Streams');
+    for (const name of ['Kiwi Streams', 'kiwi streams', 'KIWI  STREAMS ']) {
+        const result = await createCommunity(db, name);
+        expect(result.error, name).toBe('A community with that name already exists.');
+        expect(result.id, name).toBeUndefined();
+    }
+    expect((await listCommunities(db)).length).toBe(1);
+});
+
+test('createCommunity can reuse the name of a deleted community', async () => {
+    const db = env.DB;
+    await createCommunity(db, 'Kiwi');
+    await deleteCommunity(db, 'kiwi');
+    expect((await createCommunity(db, 'kiwi')).id).toBe('kiwi');
+});
+
+// Wraps a database so that `race(values)` runs just before the first statement that starts with `sqlStart`.
+// `values` are the statement's bound values.
+function racingDb(real, sqlStart, race) {
     let raced = false;
-    // The first INSERT loses a race: a row with its ID is added just before it runs.
-    const db = {
+    return {
         prepare(sql) {
             return {
                 bind(...values) {
                     const statement = real.prepare(sql).bind(...values);
-                    if (raced || !sql.startsWith('INSERT INTO communities')) {
+                    if (raced || !sql.startsWith(sqlStart)) {
                         return statement;
                     }
                     return {
                         run: async () => {
                             raced = true;
-                            await insertCommunity(real, values[0], 'Other');
+                            await race(values);
                             return statement.run();
                         },
                     };
@@ -115,11 +132,23 @@ test('createCommunity tries the next ID when another request takes the ID first'
             };
         },
     };
+}
+
+test('createCommunity tries the next ID when another request takes the ID first', async () => {
+    const real = env.DB;
+    const db = racingDb(real, 'INSERT INTO communities', (values) => insertCommunity(real, values[0], 'Other'));
     const { id } = await createCommunity(db, 'Race');
-    expect(raced).toBe(true);
     expect(id).toBe('race-2');
     expect((await getCommunity(real, 'race')).name).toBe('Other');
     expect((await getCommunity(real, 'race-2')).name).toBe('Race');
+});
+
+test('createCommunity returns the name error when another request takes the name first', async () => {
+    const real = env.DB;
+    const db = racingDb(real, 'INSERT INTO communities', () => insertCommunity(real, 'racer', 'Race'));
+    const result = await createCommunity(db, 'race');
+    expect(result.error).toBe('A community with that name already exists.');
+    expect((await listCommunities(real)).map((c) => c.id)).toEqual(['racer']);
 });
 
 test('createCommunity gives up with an error when every ID is taken', async () => {
@@ -128,8 +157,8 @@ test('createCommunity gives up with an error when every ID is taken', async () =
     for (let n = 2; n <= 99; n++) {
         await insertCommunity(db, `busy-${n}`);
     }
-    const result = await createCommunity(db, 'Busy');
-    expect(result.error).toEqual(expect.any(String));
+    const result = await createCommunity(db, 'Busy!');
+    expect(result.error).toBe('The portal could not make an ID from that name. Try a different name.');
     expect(result.id).toBeUndefined();
     expect((await listCommunities(db)).length).toBe(99);
 });
@@ -193,6 +222,32 @@ test('renameCommunity cleans the name itself and rejects bad names', async () =>
         expect((await renameCommunity(db, 'main', name)).error, String(name)).toEqual(expect.any(String));
     }
     expect((await getCommunity(db, 'main')).name).toBe('Two words');
+});
+
+test('renameCommunity rejects a name that another community has, in any case', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'Alpha');
+    await insertCommunity(db, 'b', 'Beta');
+    for (const name of ['Alpha', 'alpha', ' ALPHA ']) {
+        expect((await renameCommunity(db, 'b', name)).error, name).toBe('A community with that name already exists.');
+    }
+    expect((await getCommunity(db, 'b')).name).toBe('Beta');
+});
+
+test('renameCommunity accepts the same name or a case change of it', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'kiwi');
+    expect(await renameCommunity(db, 'a', 'kiwi')).toEqual({ name: 'kiwi' });
+    expect(await renameCommunity(db, 'a', 'Kiwi')).toEqual({ name: 'Kiwi' });
+    expect((await getCommunity(db, 'a')).name).toBe('Kiwi');
+});
+
+test('renameCommunity returns the name error when another request takes the name first', async () => {
+    const real = env.DB;
+    await insertCommunity(real, 'a', 'Alpha');
+    const db = racingDb(real, 'UPDATE communities', () => insertCommunity(real, 'racer', 'Race'));
+    expect((await renameCommunity(db, 'a', 'race')).error).toBe('A community with that name already exists.');
+    expect((await getCommunity(real, 'a')).name).toBe('Alpha');
 });
 
 test('rotateSecret replaces the secret', async () => {

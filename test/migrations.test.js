@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import { env } from 'cloudflare:workers';
 
-function insertCommunity(db, id, hash) {
+function insertCommunity(db, id, hash, name = id) {
     return db
         .prepare('INSERT INTO communities (id, name, secret_hash) VALUES (?, ?, ?)')
-        .bind(id, id, hash)
+        .bind(id, name, hash)
         .run();
 }
 
@@ -14,10 +14,16 @@ test('a duplicate secret_hash is rejected', async () => {
     await expect(insertCommunity(db, 'b', 'hash')).rejects.toThrow(/UNIQUE constraint failed: communities\.secret_hash/);
 });
 
+test('a community name that another community has, in any case, is rejected', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1', 'Kiwi');
+    await expect(insertCommunity(db, 'b', 'hash2', 'kiwi')).rejects.toThrow(/UNIQUE constraint failed: communities\.name/);
+});
+
 test('a duplicate community id is rejected', async () => {
     const db = env.DB;
     await insertCommunity(db, 'a', 'hash1');
-    await expect(insertCommunity(db, 'a', 'hash2')).rejects.toThrow(/UNIQUE constraint failed: communities\.id/);
+    await expect(insertCommunity(db, 'a', 'hash2', 'Other name')).rejects.toThrow(/UNIQUE constraint failed: communities\.id/);
 });
 
 test('a duplicate (community, num) is rejected, but the same num in another community is fine', async () => {
