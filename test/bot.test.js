@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createBot } from '../src/bot.js';
 import { actions as defaultActions } from '../src/features/index.js';
@@ -387,11 +387,14 @@ test('a Nightbot-User header without a userLevel is denied for modOnly actions',
 
 test('the real registry is wired in: a moderator adds a quote and everyone reads it', async () => {
     silenceConsole();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T00:00:00Z'));
+    onTestFinished(() => vi.useRealTimers());
     const env = await makeEnv();
     const bot = createBot(defaultActions);
     const ask = async (query, level) => (await bot.fetch(makeRequest(query, { path: `/${SECRET}/run`, user: userHeader(level) }), env)).text();
     expect(await ask('action=addquote&text=hello', 'moderator')).toBe('Added quote #1.');
-    expect(await ask('action=quote&id=1', 'everyone')).toBe('#1: hello (added by Night)');
+    expect(await ask('action=quote&id=1', 'everyone')).toBe('#1: "hello" - 2026');
 });
 
 test('the real registry replies that the feature is off when quotes is not enabled', async () => {

@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { InvalidUsageError } from '../../../src/features/errors.js';
 import { commands } from '../../../src/features/quotes/commands.js';
+import { formatRule } from '../../../src/features/quotes/store.js';
 import { createCommunity } from '../../helpers/communities.js';
 
 // The community that the actions run for. Each test sets it with createCommunity.
@@ -18,6 +19,16 @@ async function storedAuthors() {
     const { results } = await env.DB.prepare('SELECT added_by FROM quotes ORDER BY num').all();
     return results.map((row) => row.added_by);
 }
+
+// The clock is fixed, so the year that is added to a quote is known.
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T00:00:00Z'));
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 
 function run(action, query, user = null) {
     return commands[action].run({ db: env.DB, community: COMMUNITY, params: new URLSearchParams(query), user });
@@ -38,16 +49,11 @@ describe('quote', () => {
         expect(await run('quote', {})).toBe('No quotes yet.');
     });
 
-    test('a number replies with the number, text, and author', async () => {
+    test('a number replies with the number and text, without the author', async () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(2, 'second', 'Bob');
-        expect(await run('quote', { id: '2' })).toBe('#2: second (added by Bob)');
-    });
-
-    test('the added by part is left out when there is no author', async () => {
-        COMMUNITY = await createCommunity(env.DB, 'main');
-        await insert(7, 'anonymous');
-        expect(await run('quote', { id: '7' })).toBe('#7: anonymous');
+        const reply = await run('quote', { id: '2' });
+        expect(reply).toBe('#2: second');
     });
 
     test.each([[' 3 '], ['#3']])('the number %j is read as 3', async (id) => {
@@ -80,7 +86,7 @@ describe('quote', () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(1, 'I like Cabbage soup', 'Bob');
         await insert(2, 'carrots');
-        expect(await run('quote', { id: 'cabbage' })).toBe('#1: I like Cabbage soup (added by Bob)');
+        expect(await run('quote', { id: 'cabbage' })).toBe('#1: I like Cabbage soup');
     });
 
     test('text with extra spaces still matches the stored text', async () => {
@@ -125,6 +131,12 @@ describe('quote', () => {
 });
 
 describe('addquote', () => {
+    test('the description ends with the format rule for the current year', () => {
+        vi.setSystemTime(new Date('2031-06-15T00:00:00Z'));
+        expect(commands.addquote.description.endsWith(formatRule())).toBe(true);
+        expect(commands.addquote.description).toContain('- 2031');
+    });
+
     const user = { name: 'night', displayName: 'Night' };
 
     test('replies with the number of the new quote', async () => {
@@ -139,9 +151,17 @@ describe('addquote', () => {
         await expect(run('addquote', query, user)).rejects.toThrow(InvalidUsageError);
     });
 
-    test('text that is too long gets the length message', async () => {
+    test('text that is far too long gets the length message and is not saved', async () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
-        expect(await run('addquote', { text: 'x'.repeat(301) }, user)).toBe('That quote is too long (max 300 characters).');
+        const reply = await run('addquote', { text: 'x'.repeat(400) }, user);
+        expect(reply).toContain('That quote is too long');
+        expect(await storedAuthors()).toEqual([]);
+    });
+
+    test('plain text is saved in quotation marks with the year', async () => {
+        COMMUNITY = await createCommunity(env.DB, 'main');
+        await run('addquote', { text: 'hello there' }, user);
+        expect((await env.DB.prepare('SELECT text FROM quotes').first()).text).toBe('"hello there" - 2026');
     });
 
     test.each([
@@ -173,7 +193,7 @@ describe('addquote', () => {
         await createCommunity(env.DB, 'other');
         await run('addquote', { text: 'mine' }, user);
         const { results } = await env.DB.prepare('SELECT community_id, text FROM quotes').all();
-        expect(results.map((row) => ({ ...row }))).toEqual([{ community_id: 'main', text: 'mine' }]);
+        expect(results.map((row) => ({ ...row }))).toEqual([{ community_id: 'main', text: '"mine" - 2026' }]);
     });
 
     test('the author cannot be set from a query parameter', async () => {
@@ -188,21 +208,31 @@ describe('editquote', () => {
         return env.DB.prepare('SELECT text, added_by FROM quotes WHERE community_id = ? AND num = ?').bind(COMMUNITY.id, num).first();
     }
 
-    test('changes the text and keeps who added it', async () => {
+    test('changes the text and keeps the added-by name', async () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(3, 'old text', 'Aroha');
-        expect(await run('editquote', { text: '3 new   text' })).toBe('Edited quote #3.');
-        expect(await stored(3)).toEqual({ text: 'new text', added_by: 'Aroha' });
+        expect(await run('editquote', { text: '3 new text' })).toBe('Edited quote #3.');
+        expect(await stored(3)).toEqual({ text: '"new text" - 2026', added_by: 'Aroha' });
     });
 
-    test('the number #3 is read as 3', async () => {
+    test.each([
+        ['#3 new', '"new" - 2026'],
+        ['3\tnew', '"new" - 2026'],
+    ])('accepts the input %j', async (text, expected) => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(3, 'old');
-        expect(await run('editquote', { text: '#3 new' })).toBe('Edited quote #3.');
-        expect((await stored(3)).text).toBe('new');
+        expect(await run('editquote', { text })).toBe('Edited quote #3.');
+        expect((await stored(3)).text).toBe(expected);
     });
 
-    test('the reply does not repeat the new text', async () => {
+    test('accepts new text on more than one line', async () => {
+        COMMUNITY = await createCommunity(env.DB, 'main');
+        await insert(3, 'old');
+        expect(await run('editquote', { text: '3 line one\nline two' })).toBe('Edited quote #3.');
+        expect((await stored(3)).text).toBe('"line one line two" - 2026');
+    });
+
+    test('does not repeat the new text in the reply', async () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(1, 'old');
         expect(await run('editquote', { text: '1 Say this' })).not.toContain('Say this');
@@ -221,10 +251,11 @@ describe('editquote', () => {
         expect((await env.DB.prepare("SELECT text FROM quotes WHERE community_id = 'other'").first()).text).toBe('theirs');
     });
 
-    test('a text that is too long gets the store error', async () => {
+    test('text that is far too long gets the length message and changes nothing', async () => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(1, 'old');
-        expect(await run('editquote', { text: `1 ${'a'.repeat(301)}` })).toBe('That quote is too long (max 300 characters).');
+        const reply = await run('editquote', { text: `1 ${'a'.repeat(400)}` });
+        expect(reply).toContain('That quote is too long');
         expect((await stored(1)).text).toBe('old');
     });
 

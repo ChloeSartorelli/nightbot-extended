@@ -293,7 +293,7 @@ Nightbot's docs do not confirm some of these points. Check them once after setup
 3. Create an invite for an editor, open it in another browser, and sign in with a login that has no account. Check that you land on the home page and the new person sees only that community. Then open the same link again. Check that it says the invite was already used.
 4. A regular viewer can run `!quote`. They cannot run `!addquote`, `!editquote`, `!delquote`, or `!botapi-mod`.
 5. A viewer who types `!botapi action=delquote&id=1` gets "Only moderators can use that command."
-6. Add a quote with special characters, for example `Kia ora, whānau & friends #1 + "test" 🎉`. Run `!quote` for it. It must show exactly the same.
+6. Add a quote with special characters, for example `Kia ora, whānau & friends #1 + "test" 🎉`. Run `!quote` for it. It must show the same text in quotation marks, then a dash and the year.
 7. Open the Cloudflare logs (dashboard: Worker -> Observability -> Logs, or run `npx wrangler tail`). For each chat request, check these:
    - The logged user is the person who typed the command.
    - `userLevel` is right.

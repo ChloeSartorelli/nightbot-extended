@@ -1,9 +1,19 @@
-import { expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { ADMIN_ORIGIN, expectFieldError, flashHtml, followRedirect, get, makePortalEnv, post, send, signIn } from '../../helpers/portal.js';
 import { createCommunity, enableFeature } from '../../helpers/communities.js';
 import { addQuote, getQuote, listQuotes } from '../../../src/features/quotes/store.js';
 
 const BASE = '/c/main/quotes';
+
+// The clock is fixed, so the year that is added to a quote is known.
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T00:00:00Z'));
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 
 async function setup() {
     const env = makePortalEnv();
@@ -24,7 +34,7 @@ const rowCount = (body) => body.split('<tr>').length - 2;
 
 test('a user with no role in the community gets a 404 for every quotes page', async () => {
     const { env } = await setup();
-    await addQuote(env.DB, 'main', 'secret quote', null);
+    await addQuote(env.DB, 'main', '"secret quote" - Aly', null);
     const other = await signIn(env, { roles: { other: 'admin' } });
     const nobody = await signIn(env, {});
     for (const who of [other, nobody]) {
@@ -36,7 +46,7 @@ test('a user with no role in the community gets a 404 for every quotes page', as
         }
     }
     const stored = await listQuotes(env.DB, 'main');
-    expect(stored.quotes.map((q) => q.text)).toEqual(['secret quote']);
+    expect(stored.quotes.map((q) => q.text)).toEqual(['"secret quote" - Aly']);
 });
 
 test('signed-out visitors are sent to the home page', async () => {
@@ -123,12 +133,52 @@ test('paging links keep the search', async () => {
 
 test('adding a quote saves it with the signed-in user as author, then redirects to the list', async () => {
     const { env, cookie } = await setup();
-    const { response } = await post(env, `${BASE}/add`, { cookie, form: { text: 'A new quote', added_by: 'Mallory' } });
+    const { response } = await post(env, `${BASE}/add`, { cookie, form: { text: '"A new quote" - Aly', added_by: 'Mallory' } });
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe(BASE);
     const stored = await getQuote(env.DB, 'main', 1);
-    expect(stored.text).toBe('A new quote');
+    expect(stored.text).toBe('"A new quote" - Aly');
     expect(stored.addedBy).toBe('Edie');
+});
+
+test('adding a quote saves the formatted text', async () => {
+    const { env, cookie } = await setup();
+    await post(env, `${BASE}/add`, { cookie, form: { text: 'A new quote' } });
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"A new quote" - 2026');
+});
+
+test('the list shows who added each quote', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'one', 'Amy');
+    const { body } = await get(env, BASE, { cookie });
+    expect(body).toContain('<td>Amy</td>');
+});
+
+test('the quote forms show how quotes are formatted, and the input points to that hint', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'one', 'Amy');
+    for (const path of [BASE, `${BASE}/1/edit`]) {
+        const { body } = await get(env, path, { cookie });
+        expect(body, path).toContain('id="quote-text-hint"');
+        expect(body, path).toContain('For example, Kia ora is saved as &quot;Kia ora&quot; - 2026.');
+        expect(body, path).toMatch(/<input[^>]*id="quote-text"[^>]*aria-describedby="[^"]*quote-text-hint/);
+    }
+});
+
+test('saving the edit form without changing it leaves the stored text as it was', async () => {
+    const { env, cookie } = await setup();
+    for (const text of ['plain', '"whole"', '"with attribution" - Aly', '"unfinished']) {
+        await addQuote(env.DB, 'main', text, null);
+    }
+    for (let num = 1; num <= 4; num++) {
+        const before = (await getQuote(env.DB, 'main', num)).text;
+        const page = await get(env, `${BASE}/${num}/edit`, { cookie });
+        const shown = /<input[^>]*name="text"[^>]*value="([^"]*)"/.exec(page.body)[1]
+            .replaceAll('&quot;', '"').replaceAll('&amp;', '&');
+        const { response } = await post(env, `${BASE}/${num}/edit`, { cookie, form: { text: shown } });
+        expect(response.status, before).toBe(303);
+        expect((await getQuote(env.DB, 'main', num)).text, before).toBe(before);
+    }
 });
 
 test('adding an empty quote shows the error summary and the field error', async () => {
@@ -144,43 +194,43 @@ test('adding a quote that is too long shows the error and keeps the text', async
     const long = 'x'.repeat(301);
     const { response, body } = await post(env, `${BASE}/add`, { cookie, form: { text: long } });
     expect(response.status).toBe(400);
-    expectFieldError(body, { inputId: 'quote-text', label: 'Quote', message: 'That quote is too long (max 300 characters).' });
+    expectFieldError(body, { inputId: 'quote-text', label: 'Quote', message: 'That quote is too long (max 300 characters, including any quotation marks and year that are added).' });
     expect(body).toContain(`value="${long}"`);
     expect((await listQuotes(env.DB, 'main')).quotes.length).toBe(0);
 });
 
 test('the edit page shows the current text, and saving changes it but not the number', async () => {
     const { env, cookie } = await setup();
-    await addQuote(env.DB, 'main', 'old text', 'Amy');
+    await addQuote(env.DB, 'main', '"old text" - Amy', 'Amy');
     const page = await get(env, `${BASE}/1/edit`, { cookie });
     expect(page.response.status).toBe(200);
-    expect(page.body).toContain('value="old text"');
+    expect(page.body).toContain('value="&quot;old text&quot; - Amy"');
 
     const { response } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'new  text' } });
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe(BASE);
     const stored = await getQuote(env.DB, 'main', 1);
-    expect([stored.num, stored.text, stored.addedBy]).toEqual([1, 'new text', 'Amy']);
+    expect([stored.num, stored.text, stored.addedBy]).toEqual([1, '"new text" - 2026', 'Amy']);
 });
 
 test('an empty edit shows an error and changes nothing', async () => {
     const { env, cookie } = await setup();
-    await addQuote(env.DB, 'main', 'keep me', null);
+    await addQuote(env.DB, 'main', '"keep me" - Aly', null);
     const { response, body } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: '' } });
     expect(response.status).toBe(400);
     expectFieldError(body, { inputId: 'quote-text', label: 'Quote', message: 'The quote cannot be empty.' });
-    expect((await getQuote(env.DB, 'main', 1)).text).toBe('keep me');
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"keep me" - Aly');
 });
 
 test('an edit that is too long shows the error with the entered text', async () => {
     const { env, cookie } = await setup();
-    await addQuote(env.DB, 'main', 'keep me', null);
+    await addQuote(env.DB, 'main', '"keep me" - Aly', null);
     const long = 'y'.repeat(301);
     const { response, body } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: long } });
     expect(response.status).toBe(400);
-    expectFieldError(body, { inputId: 'quote-text', label: 'Quote', message: 'That quote is too long (max 300 characters).' });
+    expectFieldError(body, { inputId: 'quote-text', label: 'Quote', message: 'That quote is too long (max 300 characters, including any quotation marks and year that are added).' });
     expect(body).toContain(`value="${long}"`);
-    expect((await getQuote(env.DB, 'main', 1)).text).toBe('keep me');
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"keep me" - Aly');
 });
 
 test('the quote forms have no error markup when there is no error', async () => {
@@ -200,16 +250,17 @@ test('a quote that does not exist is a 404 on the edit and delete pages, and on 
         expect((await get(env, `${BASE}/1/${action}`, { cookie })).response.status, action).toBe(404);
     }
     expect((await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'x' } })).response.status).toBe(404);
+    expect((await get(env, `${BASE}/0/edit`, { cookie })).response.status).toBe(404);
 });
 
 test('the delete page asks first, and deleting happens only on POST', async () => {
     const { env, cookie } = await setup();
-    await addQuote(env.DB, 'main', 'doomed', null);
+    await addQuote(env.DB, 'main', '"doomed" - Aly', null);
     const confirm = await get(env, `${BASE}/1/delete`, { cookie });
     expect(confirm.response.status).toBe(200);
     expect(confirm.body).toContain('doomed');
     expect(confirm.body).toContain(`action="${BASE}/1/delete"`);
-    expect((await getQuote(env.DB, 'main', 1)).text).toBe('doomed');
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"doomed" - Aly');
 
     const { response } = await post(env, `${BASE}/1/delete`, { cookie });
     expect(response.status).toBe(303);
@@ -266,14 +317,14 @@ test('quote text with HTML is escaped in the list, the edit form, the delete pag
 
 test('a double quote in quote text or in the search cannot break out of an attribute value', async () => {
     const { env, cookie } = await setup();
-    const evil = 'x" onfocus="alert(1)';
+    const evil = '"x" onfocus="alert(1)';
     await addQuote(env.DB, 'main', evil, null);
     const pages = [
         (await get(env, `${BASE}/1/edit`, { cookie })).body,
         (await get(env, `${BASE}?q=${encodeURIComponent(evil)}`, { cookie })).body,
     ];
     for (const body of pages) {
-        expect(body).toContain('value="x&quot; onfocus=&quot;alert(1)"');
+        expect(body).toContain('value="&quot;x&quot; onfocus=&quot;alert(1)"');
         expect(body).not.toContain('" onfocus=');
     }
 });

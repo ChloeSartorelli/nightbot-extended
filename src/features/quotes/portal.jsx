@@ -14,7 +14,7 @@ import {
 import { setFlash } from '../../portal/flash.js';
 import { readForm } from '../../portal/http.js';
 import { parsePositiveInt } from '../../params.js';
-import { addQuote, deleteQuote, getQuote, listQuotes, updateQuoteText } from './store.js';
+import { addQuote, deleteQuote, formatRule, getQuote, listQuotes, updateQuoteText } from './store.js';
 
 const MAX_SEARCH_LENGTH = 100;
 const MAX_PAGE = 100000;
@@ -81,13 +81,15 @@ function stateFields({ search, page: pageNumber }) {
 }
 
 const TEXT_INPUT_ID = 'quote-text';
+const TEXT_HINT_ID = 'quote-text-hint';
 
 // The quote text field with its error message.
 function textField(errors, text) {
     return (
         <>
-            <label>Quote <input name="text" value={text} required {...fieldAttributes(errors, TEXT_INPUT_ID)} /></label>
+            <label>Quote <input name="text" value={text} required {...fieldAttributes(errors, TEXT_INPUT_ID, TEXT_HINT_ID)} /></label>
             {fieldErrorMessage(errors, TEXT_INPUT_ID)}
+            <p id={TEXT_HINT_ID} class="muted">{formatRule()}</p>
         </>
     );
 }

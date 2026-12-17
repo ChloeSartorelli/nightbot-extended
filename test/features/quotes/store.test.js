@@ -1,16 +1,27 @@
-import { expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import {
     PAGE_SIZE,
     addQuote,
     cleanText,
     deleteQuote,
+    formatRule,
     getQuote,
     getRandomQuote,
     listQuotes,
     updateQuoteText,
 } from '../../../src/features/quotes/store.js';
 import { createCommunity } from '../../helpers/communities.js';
+
+// The clock is fixed, so the year that is added to a quote is known.
+beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-06-15T00:00:00Z'));
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
 
 async function setup() {
     const db = env.DB;
@@ -26,7 +37,7 @@ async function addMany(db, communityId, count, prefix = 'quote') {
 }
 
 test('cleanText trims and collapses whitespace', () => {
-    expect(cleanText('  hello \t\n  there  ')).toEqual({ ok: true, text: 'hello there' });
+    expect(cleanText('  hello \t\n  there  ')).toEqual({ ok: true, text: '"hello there" - 2026' });
 });
 
 test('cleanText rejects empty text', () => {
@@ -37,12 +48,89 @@ test('cleanText rejects empty text', () => {
     }
 });
 
-test('cleanText allows 300 code points and rejects 301', () => {
-    expect(cleanText('x'.repeat(300)).ok).toBe(true);
-    expect(cleanText('🎉'.repeat(300)).ok).toBe(true);
-    const tooLong = cleanText('🎉'.repeat(301));
+// The wrapping adds 9 characters: two quotation marks and " - 2026".
+const WRAPPING_LENGTH = 9;
+
+test('cleanText checks the length of the saved text', () => {
+    const fits = 300 - WRAPPING_LENGTH;
+    expect(cleanText('x'.repeat(fits)).ok).toBe(true);
+    expect(cleanText('🎉'.repeat(fits)).ok).toBe(true);
+    const tooLong = cleanText('🎉'.repeat(fits + 1));
     expect(tooLong.code).toBe('too_long');
-    expect(tooLong.error).toBe('That quote is too long (max 300 characters).');
+    expect(tooLong.error).toBe('That quote is too long (max 300 characters, including any quotation marks and year that are added).');
+});
+
+test('cleanText counts the year added to a quote in quotation marks', () => {
+    expect(cleanText(`"${'x'.repeat(300 - 2 - 7)}"`).ok).toBe(true);
+    expect(cleanText(`"${'x'.repeat(300 - 2 - 7 + 1)}"`).code).toBe('too_long');
+});
+
+test('cleanText saves a quote with an attribution as typed, up to 300 code points', () => {
+    const typed = `"${'x'.repeat(300 - 2 - 6)}" - Aly`;
+    expect(Array.from(typed).length).toBe(300);
+    expect(cleanText(typed)).toEqual({ ok: true, text: typed });
+    expect(cleanText(typed + 'y').code).toBe('too_long');
+});
+
+test('formatRule uses the current year in New Zealand in its examples', () => {
+    vi.setSystemTime(new Date('2030-12-31T11:30:00Z'));
+    const rule = formatRule();
+    expect(rule).toContain('Kia ora is saved as "Kia ora" - 2031.');
+    expect(rule).toContain('such as "Kia ora" - Aroha, 2031.');
+});
+
+describe('cleanText formatting', () => {
+    const textOf = (typed) => cleanText(typed).text;
+
+    test('text with no quotation mark is wrapped and gets the year', () => {
+        expect(textOf('this is the quote')).toBe('"this is the quote" - 2026');
+    });
+
+    test('a whole quote in straight quotation marks gets the year', () => {
+        expect(textOf('"this is the quote"')).toBe('"this is the quote" - 2026');
+    });
+
+    test('a whole quote in curly quotation marks gets the year', () => {
+        expect(textOf('\u201cthis is the quote\u201d')).toBe('\u201cthis is the quote\u201d - 2026');
+    });
+
+    test('mixed straight and curly marks count as a whole quote', () => {
+        expect(textOf('\u201cthis is the quote"')).toBe('\u201cthis is the quote" - 2026');
+    });
+
+    test('a quote with an attribution is left as typed', () => {
+        expect(textOf('"this is the quote" - Aly, 2026')).toBe('"this is the quote" - Aly, 2026');
+        expect(textOf('\u201cthis is the quote\u201d - Aly')).toBe('\u201cthis is the quote\u201d - Aly');
+    });
+
+    test('text that starts with a mark but has no closing mark is left as typed', () => {
+        expect(textOf('"unfinished')).toBe('"unfinished');
+        expect(textOf('"')).toBe('"');
+    });
+
+    test('two marks and nothing else get the year', () => {
+        expect(textOf('""')).toBe('"" - 2026');
+    });
+
+    test('a mark in the middle or at the end does not stop the wrapping', () => {
+        expect(textOf('he said "hi"')).toBe('"he said "hi"" - 2026');
+    });
+
+    test('saved text goes through cleanText again unchanged', () => {
+        for (const typed of ['plain', '"whole"', '"with attribution" - Aly', '"unfinished', '""']) {
+            const once = textOf(typed);
+            expect(textOf(once), typed).toBe(once);
+        }
+        expect(textOf('"x" - 2026')).toBe('"x" - 2026');
+    });
+
+    test('the year is the year in New Zealand', () => {
+        // 11:30 UTC on 31 December is already 2027 in New Zealand.
+        vi.setSystemTime(new Date('2026-12-31T11:30:00Z'));
+        expect(textOf('hello')).toBe('"hello" - 2027');
+        vi.setSystemTime(new Date('2026-12-31T10:30:00Z'));
+        expect(textOf('hello')).toBe('"hello" - 2026');
+    });
 });
 
 test('addQuote numbers quotes from 1 in each community', async () => {
@@ -56,7 +144,7 @@ test('addQuote stores the cleaned text and the author', async () => {
     const { db, a } = await setup();
     await addQuote(db, a, '  spaced   out ', 'Amy');
     const stored = await getQuote(db, a, 1);
-    expect(stored.text).toBe('spaced out');
+    expect(stored.text).toBe('"spaced out" - 2026');
     expect(stored.addedBy).toBe('Amy');
     expect(stored.createdAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 });
@@ -81,7 +169,7 @@ test('special characters and SQL are stored as plain text', async () => {
     const { db, a } = await setup();
     const text = `Kia ora, whānau & friends #1 + "test" 🎉 '); DROP TABLE quotes; --`;
     await addQuote(db, a, text, null);
-    expect((await getQuote(db, a, 1)).text).toBe(text);
+    expect((await getQuote(db, a, 1)).text).toBe(`"${text}" - 2026`);
 });
 
 test('getQuote is scoped by community and returns null when missing', async () => {
@@ -100,7 +188,7 @@ test('getRandomQuote picks from the community only, and returns null when empty'
     for (let i = 0; i < 100; i++) {
         seen.add((await getRandomQuote(db, a)).text);
     }
-    expect([...seen].sort()).toEqual(['quote 1', 'quote 2', 'quote 3']);
+    expect([...seen].sort()).toEqual(['"quote 1" - 2026', '"quote 2" - 2026', '"quote 3" - 2026']);
 });
 
 test('getRandomQuote with a search picks only matching quotes, in the community only', async () => {
@@ -113,7 +201,7 @@ test('getRandomQuote with a search picks only matching quotes, in the community 
     for (let i = 0; i < 100; i++) {
         seen.add((await getRandomQuote(db, a, 'red')).text);
     }
-    expect([...seen].sort()).toEqual(['Red apple', 'red BUS']);
+    expect([...seen].sort()).toEqual(['"Red apple" - 2026', '"red BUS" - 2026']);
     expect(await getRandomQuote(db, a, 'nothing')).toBe(null);
 });
 
@@ -125,7 +213,7 @@ test('getRandomQuote search treats %, _ and backslash literally', async () => {
     expect(await getRandomQuote(db, a, 'a_b')).toBe(null);
     expect(await getRandomQuote(db, a, '\\')).toBe(null);
     await addQuote(db, a, '100% sure', null);
-    expect((await getRandomQuote(db, a, '0%')).text).toBe('100% sure');
+    expect((await getRandomQuote(db, a, '0%')).text).toBe('"100% sure" - 2026');
 });
 
 test('listQuotes returns quotes in number order, in one community', async () => {
@@ -194,19 +282,19 @@ test('listQuotes search treats %, _ and backslash literally', async () => {
         await addQuote(db, a, text, null);
     }
     const texts = async (search) => (await listQuotes(db, a, { search })).quotes.map((q) => q.text);
-    expect(await texts('%')).toEqual(['100% sure']);
-    expect(await texts('0%')).toEqual(['100% sure']);
-    expect(await texts('_')).toEqual(['a_b']);
-    expect(await texts('a_b')).toEqual(['a_b']);
-    expect(await texts('\\')).toEqual(['back\\slash']);
+    expect(await texts('%')).toEqual(['"100% sure" - 2026']);
+    expect(await texts('0%')).toEqual(['"100% sure" - 2026']);
+    expect(await texts('_')).toEqual(['"a_b" - 2026']);
+    expect(await texts('a_b')).toEqual(['"a_b" - 2026']);
+    expect(await texts('\\')).toEqual(['"back\\slash" - 2026']);
     expect(await texts("'; DROP TABLE quotes; --")).toEqual([]);
 });
 
 test('searches collapse whitespace, to match how quotes are stored', async () => {
     const { db, a } = await setup();
     await addQuote(db, a, 'big   red bus', null);
-    expect((await listQuotes(db, a, { search: 'red \t  bus' })).quotes.map((q) => q.text)).toEqual(['big red bus']);
-    expect((await getRandomQuote(db, a, '  big  red ')).text).toBe('big red bus');
+    expect((await listQuotes(db, a, { search: 'red \t  bus' })).quotes.map((q) => q.text)).toEqual(['"big red bus" - 2026']);
+    expect((await getRandomQuote(db, a, '  big  red ')).text).toBe('"big red bus" - 2026');
 });
 
 test('listQuotes search and paging work together, in one community', async () => {
@@ -228,7 +316,7 @@ test('updateQuoteText changes the text and keeps the number and author', async (
     expect(await updateQuoteText(db, a, 1, '  new   text ')).toEqual({ ok: true });
     const stored = await getQuote(db, a, 1);
     expect(stored.num).toBe(1);
-    expect(stored.text).toBe('new text');
+    expect(stored.text).toBe('"new text" - 2026');
     expect(stored.addedBy).toBe('Amy');
 });
 
@@ -236,8 +324,8 @@ test('updateQuoteText validates the text like addQuote does', async () => {
     const { db, a } = await setup();
     await addQuote(db, a, 'keep', null);
     expect((await updateQuoteText(db, a, 1, ' ')).code).toBe('empty');
-    expect((await updateQuoteText(db, a, 1, 'x'.repeat(301))).code).toBe('too_long');
-    expect((await getQuote(db, a, 1)).text).toBe('keep');
+    expect((await updateQuoteText(db, a, 1, 'x'.repeat(300))).code).toBe('too_long');
+    expect((await getQuote(db, a, 1)).text).toBe('"keep" - 2026');
 });
 
 test('updateQuoteText reports a missing quote, and never touches another community', async () => {
@@ -246,7 +334,7 @@ test('updateQuoteText reports a missing quote, and never touches another communi
     const result = await updateQuoteText(db, a, 1, 'hijack');
     expect(result.ok).toBe(false);
     expect(result.code).toBe('not_found');
-    expect((await getQuote(db, b, 1)).text).toBe('in b');
+    expect((await getQuote(db, b, 1)).text).toBe('"in b" - 2026');
 });
 
 test('deleteQuote deletes one quote, in one community, and does not renumber', async () => {
@@ -266,7 +354,7 @@ const LONG_TEXT = 'abcdefghij'.repeat(12);
 test('getRandomQuote search works with a search longer than 50 bytes', async () => {
     const { db, a } = await setup();
     await addQuote(db, a, LONG_TEXT, null);
-    expect((await getRandomQuote(db, a, LONG_TEXT.slice(10, 110))).text).toBe(LONG_TEXT);
+    expect((await getRandomQuote(db, a, LONG_TEXT.slice(10, 110))).text).toBe(`"${LONG_TEXT}" - 2026`);
     expect(await getRandomQuote(db, a, LONG_TEXT.slice(10, 110) + 'x')).toBe(null);
 });
 
@@ -274,6 +362,6 @@ test('listQuotes search works with a search longer than 50 bytes', async () => {
     const { db, a } = await setup();
     await addQuote(db, a, LONG_TEXT, null);
     const texts = async (search) => (await listQuotes(db, a, { search })).quotes.map((q) => q.text);
-    expect(await texts(LONG_TEXT.slice(10, 110))).toEqual([LONG_TEXT]);
+    expect(await texts(LONG_TEXT.slice(10, 110))).toEqual([`"${LONG_TEXT}" - 2026`]);
     expect(await texts(LONG_TEXT.slice(10, 110) + 'x')).toEqual([]);
 });
