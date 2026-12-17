@@ -180,6 +180,6 @@ $(urlfetch https://bot.example.com/COMMUNITY_SECRET/run?$(query))
 
 Keep `$(query)` as it is in the base commands. Do not change it to `$(querystring)`. The alias commands on each feature's Setup page already encode the user's text.
 
-After the base commands exist, open the community in the portal. Each feature has a Setup page that lists the exact commands to add, in the Nightbot dashboard and in chat. Each feature also has a Usage page that says what the commands do.
+After the base commands exist, open the community in the portal. Each feature has a Setup page that lists the exact commands to add, in the Nightbot dashboard and in chat. Each feature also has a Usage page that says what the commands do. Both pages are in the Pages column of the Features tab, linked as "Setup" and "Usage".
 
 When setup is done, work through the [live test checklist](02_live-test-checklist.md).

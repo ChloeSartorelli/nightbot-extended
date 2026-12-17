@@ -1,6 +1,6 @@
 // The setup and usage pages of a feature. They are built from the feature's `commands`.
 // They open when the feature is off, so people can set up Nightbot before they turn it on.
-import { page, rowContext, table } from './layout.jsx';
+import { breadcrumbs, page, rowContext, table } from './layout.jsx';
 import { NotFoundError } from '../errors.js';
 import { isFeatureEnabled } from '../../features/settings.js';
 
@@ -38,26 +38,39 @@ function findFeature(c) {
 }
 
 // A banner for the top of the page when the feature is off for this community.
-async function offBanner(c, feature) {
-    const community = c.get('community');
-    if (await isFeatureEnabled(c.env.DB, community.id, feature.id)) {
+function offBanner(c, feature, isOn) {
+    if (isOn) {
         return null;
     }
     return (
         <p class="banner">
             {feature.label} is off for this community. An admin or system owner can turn it on from the{' '}
-            <a href={`/c/${community.id}`}>community page</a>.
+            <a href={`/c/${c.get('community').id}`}>community page</a>.
         </p>
     );
 }
 
-// Links to the Setup and Usage pages of a feature.
+// The breadcrumb above the heading. The feature links to its main page only when that page exists:
+// the feature is on and has portal pages.
+function helpBreadcrumbs(c, feature, isOn, current) {
+    const community = c.get('community');
+    return breadcrumbs([
+        { text: community.name, href: `/c/${community.id}` },
+        { text: feature.label, href: isOn && feature.portal ? `/c/${community.id}/${feature.id}` : undefined },
+        { text: current },
+    ]);
+}
+
+// The URLs of the Setup and Usage pages of a feature.
+export const featureSetupUrl = (communityId, featureId) => `/c/${communityId}/features/${featureId}/setup`;
+export const featureUsageUrl = (communityId, featureId) => `/c/${communityId}/features/${featureId}/usage`;
+
+// Links to the Setup and Usage pages of a feature. Show them on the main page of the feature.
 export function featureHelpLinks(communityId, feature) {
-    const base = `/c/${communityId}/features/${feature.id}`;
     return (
         <>
-            <a href={`${base}/setup`}>Setup{rowContext(feature.label)}</a>
-            {' '}<a href={`${base}/usage`}>Usage{rowContext(feature.label)}</a>
+            <a href={featureSetupUrl(communityId, feature.id)}>Set up in Nightbot{rowContext(feature.label)}</a>
+            {' · '}<a href={featureUsageUrl(communityId, feature.id)}>Usage in chat{rowContext(feature.label)}</a>
         </>
     );
 }
@@ -69,12 +82,16 @@ function commandList(feature) {
 // GET /c/:community/features/:id/setup
 export async function showFeatureSetup(c) {
     const feature = findFeature(c);
-    const banner = await offBanner(c, feature);
+    const isOn = await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id);
+    const banner = offBanner(c, feature, isOn);
+    const crumbs = helpBreadcrumbs(c, feature, isOn, 'Set up in Nightbot');
+    const title = `Set up ${feature.label} in Nightbot`;
     const commands = commandList(feature).map(([name, command]) => nightbotSettings(name, command));
     if (commands.length === 0) {
-        return page(c, `Set up ${feature.label}`, (
+        return page(c, title, (
             <>
-                <h1>Set up {feature.label}</h1>
+                {crumbs}
+                <h1>{title}</h1>
                 {banner}
                 {NO_COMMANDS}
             </>
@@ -91,9 +108,10 @@ export async function showFeatureSetup(c) {
     ));
     const chatLines = commands.map((command) => <li><code>{command.chatLine}</code></li>);
 
-    return page(c, `Set up ${feature.label}`, (
+    return page(c, title, (
         <>
-            <h1>Set up {feature.label}</h1>
+            {crumbs}
+            <h1>{title}</h1>
             {banner}
             <p>
                 The base commands <code>!botapi</code> (userlevel <code>everyone</code>) and{' '}
@@ -124,7 +142,9 @@ export async function showFeatureSetup(c) {
 // GET /c/:community/features/:id/usage
 export async function showFeatureUsage(c) {
     const feature = findFeature(c);
-    const banner = await offBanner(c, feature);
+    const isOn = await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id);
+    const banner = offBanner(c, feature, isOn);
+    const title = `${feature.label} usage in chat`;
     const takesInput = commandList(feature).some(([, command]) => command.query);
     const sections = commandList(feature).map(([, command]) => {
         const exampleRows = command.examples.map((example) => (
@@ -142,9 +162,10 @@ export async function showFeatureUsage(c) {
             </section>
         );
     });
-    return page(c, `Use ${feature.label}`, (
+    return page(c, title, (
         <>
-            <h1>Use {feature.label}</h1>
+            {helpBreadcrumbs(c, feature, isOn, 'Usage in chat')}
+            <h1>{title}</h1>
             {banner}
             {sections.length > 0
                 ? <>{takesInput ? WRONG_INPUT : null}{sections}</>

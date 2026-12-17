@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { ADMIN_ORIGIN, expectFieldError, flashHtml, followRedirect, get, makePortalEnv, post, send, signIn } from '../../helpers/portal.js';
+import { ADMIN_ORIGIN, expectFieldError, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, send, signIn } from '../../helpers/portal.js';
 import { createCommunity, enableFeature } from '../../helpers/communities.js';
 import { addQuote, getQuote, listQuotes } from '../../../src/features/quotes/store.js';
 
@@ -30,7 +30,7 @@ async function addMany(env, communityId, count, prefix = 'quote') {
     }
 }
 
-const rowCount = (body) => body.split('<tr>').length - 2;
+const rowCount = (body) => body.split('<tr data-inline-row').length - 1;
 
 test('a user with no role in the community gets a 404 for every quotes page', async () => {
     const { env } = await setup();
@@ -38,7 +38,7 @@ test('a user with no role in the community gets a 404 for every quotes page', as
     const other = await signIn(env, { roles: { other: 'admin' } });
     const nobody = await signIn(env, {});
     for (const who of [other, nobody]) {
-        for (const path of [BASE, `${BASE}/1/edit`, `${BASE}/1/delete`]) {
+        for (const path of [BASE, `${BASE}/1/edit`, `${BASE}/1/row`, `${BASE}/1/edit-row`]) {
             expect((await get(env, path, { cookie: who.cookie })).response.status, path).toBe(404);
         }
         for (const [path, form] of [[`${BASE}/add`, { text: 'x' }], [`${BASE}/1/edit`, { text: 'x' }], [`${BASE}/1/delete`, {}]]) {
@@ -62,7 +62,7 @@ test('owners, admins, and editors can all open the list', async () => {
     }
 });
 
-test('the list shows number, text, author, date, and Edit and Delete links', async () => {
+test('the list shows number, text, author, date, an Edit link, and a Delete button', async () => {
     const { env, cookie } = await setup();
     await addQuote(env.DB, 'main', 'Hello there', 'Amy');
     await addQuote(env.DB, 'other', 'not mine', 'Bob');
@@ -77,15 +77,33 @@ test('the list shows number, text, author, date, and Edit and Delete links', asy
     expect(body).toMatch(/<td>1<\/td>/);
     expect(body).toMatch(/<td>\d{4}-\d{2}-\d{2}<\/td>/);
     expect(body).toContain(`href="${BASE}/1/edit"`);
-    expect(body).toContain(`href="${BASE}/1/delete"`);
     expect(body).not.toContain('not mine');
 });
 
 test('the list links to the Setup and Usage pages of quotes', async () => {
     const { env, cookie } = await setup();
     const { body } = await get(env, BASE, { cookie });
-    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/setup"/);
-    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/usage"/);
+    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/setup"[^>]*>Set up in Nightbot/);
+    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/usage"[^>]*>Usage in chat/);
+    // The links come under the heading.
+    expect(body.indexOf('Set up in Nightbot')).toBeGreaterThan(body.indexOf('</h1>'));
+});
+
+test('the list has a breadcrumb of the community and Quotes, and no Back link', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'one', null);
+    const { body } = await get(env, BASE, { cookie });
+    expect(body).toContain('<nav aria-label="Breadcrumb" class="breadcrumbs"><ol><li><a href="/c/main">Name of main</a></li><li aria-current="page">Quotes</li></ol></nav>');
+    expect(body.indexOf('class="breadcrumbs"')).toBeLessThan(body.indexOf('<h1>'));
+    expect(body).not.toContain('Back to');
+});
+
+test('the edit page has a breadcrumb that links to the list with the search and page, and no Back link', async () => {
+    const { env, cookie } = await setup();
+    await addMany(env, 'main', 2, 'match');
+    const { body } = await get(env, `${BASE}/2/edit?q=match&page=2`, { cookie });
+    expect(body).toContain(`<li><a href="/c/main">Name of main</a></li><li><a href="${BASE}?q=match&amp;page=2">Quotes</a></li><li aria-current="page">Edit quote #2</li>`);
+    expect(body).not.toContain('Back to');
 });
 
 test('an empty list says so', async () => {
@@ -251,28 +269,50 @@ test('the quote forms have no error markup when there is no error', async () => 
     }
 });
 
-test('a quote that does not exist is a 404 on the edit and delete pages, and on saving an edit', async () => {
+test('a quote that does not exist is a 404 on the edit page, the row pages, and on saving an edit', async () => {
     const { env, cookie } = await setup();
-    for (const action of ['edit', 'delete']) {
+    for (const action of ['edit', 'row', 'edit-row']) {
         expect((await get(env, `${BASE}/1/${action}`, { cookie })).response.status, action).toBe(404);
     }
     expect((await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'x' } })).response.status).toBe(404);
     expect((await get(env, `${BASE}/0/edit`, { cookie })).response.status).toBe(404);
 });
 
-test('the delete page asks first, and deleting happens only on POST', async () => {
+test('there is no delete page, and deleting happens only on POST', async () => {
     const { env, cookie } = await setup();
     await addQuote(env.DB, 'main', '"doomed" - Aly', null);
-    const confirm = await get(env, `${BASE}/1/delete`, { cookie });
-    expect(confirm.response.status).toBe(200);
-    expect(confirm.body).toContain('doomed');
-    expect(confirm.body).toContain(`action="${BASE}/1/delete"`);
+    expect((await get(env, `${BASE}/1/delete`, { cookie })).response.status).toBe(405);
     expect((await getQuote(env.DB, 'main', 1)).text).toBe('"doomed" - Aly');
 
     const { response } = await post(env, `${BASE}/1/delete`, { cookie });
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe(BASE);
     expect(await getQuote(env.DB, 'main', 1)).toBe(null);
+});
+
+test('each row has a delete dialog that names the quote and posts to its delete URL with the search and page', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', '"doomed" - Aly', null);
+    await addQuote(env.DB, 'main', 'second', null);
+    const { body } = await get(env, `${BASE}?q=o&page=1`, { cookie });
+    expect(body.match(/<dialog\b/g).length).toBe(2);
+    for (const num of [1, 2]) {
+        const id = `delete-quote-${num}`;
+        expect(body).toMatch(new RegExp(`<button[^>]*commandfor="${id}"[^>]*command="show-modal"[^>]*>Delete<span class="visually-hidden"> quote ${num}</span>`));
+        const start = body.indexOf(`<dialog id="${id}"`);
+        const dialog = body.slice(start, body.indexOf('</dialog>', start));
+        expect(dialog).toContain(`>Delete quote #${num}?</h2>`);
+        expect(dialog).toContain('This cannot be undone.');
+        expect(dialog).toContain(`action="${BASE}/${num}/delete"`);
+        expect(dialog).toContain('name="q" value="o"');
+        expect(dialog).toContain('name="page" value="1"');
+        // Cancel has focus when the dialog opens, so Enter does not delete by mistake.
+        expect(dialog).toMatch(new RegExp(`<button[^>]*commandfor="${id}"[^>]*command="close"[^>]*autofocus`));
+        // Delete is the first button of the form.
+        expect(dialog.indexOf('type="submit"')).toBeLessThan(dialog.indexOf('command="close"'));
+        expect(dialog).not.toContain('data-confirm');
+    }
+    expect(body).toContain('&quot;doomed&quot; - Aly</p>');
 });
 
 test('the search and page are kept through edit and delete', async () => {
@@ -287,8 +327,6 @@ test('the search and page are kept through edit and delete', async () => {
     const saved = await post(env, `${BASE}/2/edit`, { cookie, form: { text: 'changed', q: 'match', page: '2' } });
     expect(saved.response.headers.get('Location')).toBe(`${BASE}?q=match&page=2`);
 
-    const confirm = await get(env, `${BASE}/3/delete?q=match&page=2`, { cookie });
-    expect(confirm.body).toContain('name="q" value="match"');
     const deleted = await post(env, `${BASE}/3/delete`, { cookie, form: { q: 'match', page: '2' } });
     expect(deleted.response.headers.get('Location')).toBe(`${BASE}?q=match&page=2`);
 });
@@ -303,14 +341,16 @@ test('the return address is built from the search and page only, so it cannot po
     expect(location).not.toContain('page=5');
 });
 
-test('quote text with HTML is escaped in the list, the edit form, the delete page, and error forms', async () => {
+test('quote text with HTML is escaped in the list, the edit form, the edit row, the delete dialog, and error forms', async () => {
     const { env, cookie } = await setup();
     const evil = '<script>alert(1)</script>';
     await addQuote(env.DB, 'main', evil, '<b>Mallory</b>');
     const pages = [
         (await get(env, BASE, { cookie })).body,
         (await get(env, `${BASE}/1/edit`, { cookie })).body,
-        (await get(env, `${BASE}/1/delete`, { cookie })).body,
+        (await get(env, `${BASE}/1/edit-row`, { cookie })).body,
+        (await get(env, `${BASE}/1/row`, { cookie })).body,
+        (await post(env, `${BASE}/1/edit`, { cookie, form: { text: `${evil}${'x'.repeat(300)}`, inline: '1' } })).body,
         (await post(env, `${BASE}/add`, { cookie, form: { text: `${evil}${'x'.repeat(300)}` } })).body,
         (await get(env, `${BASE}?q=${encodeURIComponent(evil)}`, { cookie })).body,
     ];
@@ -369,7 +409,7 @@ test('a search of 200 characters is cut to 100 in the search box', async () => {
 test('unknown paths under quotes are a 404', async () => {
     const { env, cookie } = await setup();
     await addQuote(env.DB, 'main', 'one', null);
-    for (const path of ['/', '/xyz', '/0/edit', '/0/delete', '/1/other', '/1/edit/extra', '/abc/edit', '/1', '/1234567890/edit', '/add/more', '/-1/edit']) {
+    for (const path of ['/', '/xyz', '/0/edit', '/0/row', '/0/edit-row', '/1/other', '/1/edit/extra', '/abc/edit', '/1', '/1234567890/edit', '/add/more', '/-1/edit']) {
         expect((await get(env, `${BASE}${path}`, { cookie })).response.status, path).toBe(404);
     }
 });
@@ -382,6 +422,8 @@ test('wrong methods are a 405', async () => {
     const add = await get(env, `${BASE}/add`, { cookie });
     expect(add.response.status).toBe(405);
     expect(add.response.headers.get('Allow')).toBe('POST');
+    expect((await get(env, `${BASE}/1/delete`, { cookie })).response.status).toBe(405);
+    expect((await post(env, `${BASE}/1/row`, { cookie, form: {} })).response.status).toBe(405);
     expect((await send(env, 'PUT', `${BASE}/1/edit`, { cookie, headers: { Origin: ADMIN_ORIGIN } })).response.status).toBe(405);
 });
 
@@ -415,4 +457,107 @@ test('a refused add or edit has an alert and no flash message', async () => {
         expect(body, path).toContain('role="alert"');
         expect(body, path).not.toContain('class="flash');
     }
+});
+
+test('the Edit link keeps the edit page as its address, and asks htmx for the edit row in place of its row', async () => {
+    const { env, cookie } = await setup();
+    await addMany(env, 'main', 2, 'match');
+    const { body } = await get(env, `${BASE}?q=match&page=1`, { cookie });
+    const link = /<a\b[^>]*data-edit-link[^>]*>/.exec(body)[0];
+    expect(link).toContain(`href="${BASE}/1/edit?q=match"`);
+    expect(link).toContain(`hx-get="${BASE}/1/edit-row?q=match"`);
+    expect(link).toContain('hx-target="closest tr"');
+    expect(link).toContain('hx-select="[data-inline-row]"');
+    expect(link).toContain('hx-swap="outerHTML"');
+});
+
+test('the edit row route returns only a row, with an input that is in the form of the actions cell', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', '"old" - Amy', 'Amy');
+    await addQuote(env.DB, 'main', 'other', 'Bob');
+    const { response, body } = await get(env, `${BASE}/2/edit-row?q=o&page=3`, { cookie });
+    expect(response.status).toBe(200);
+    expect(body.startsWith('<tr')).toBe(true);
+    expect(body).not.toContain('<html');
+    expect(body.match(/<tr\b/g).length).toBe(1);
+    expect(body).toContain('Quote #2</span>');
+    expect(inputTag(body, 'quote-text-2')).toContain('form="quote-edit-2"');
+    expect(inputTag(body, 'quote-text-2')).toContain('value="&quot;other&quot; - 2026"');
+    expect(inputTag(body, 'quote-text-2')).toContain('aria-describedby="quote-text-hint-2"');
+    expect(body).toContain('id="quote-text-hint-2"');
+    expect(body).toMatch(/<form[^>]*id="quote-edit-2"[^>]*action="\/c\/main\/quotes\/2\/edit"/);
+    expect(body).toContain('hx-post="/c/main/quotes/2/edit"');
+    // The Save form and the Cancel button both ask htmx for a row.
+    expect(body.match(/hx-select="\[data-inline-row\]"/g)).toHaveLength(2);
+    expect(body).toContain('name="inline" value="1"');
+    expect(body).toContain('name="q" value="o"');
+    expect(body).toContain('name="page" value="3"');
+    expect(body).toContain(`hx-get="${BASE}/2/row?q=o&amp;page=3"`);
+    // Cancel is inside the Save form. It disables itself, not the "find button" target of the form.
+    expect(body).toMatch(/<button[^>]*hx-get="[^"]*\/2\/row[^"]*"[^>]*hx-disabled-elt="this"/);
+});
+
+test('the row route returns only the normal row', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'Hello there', 'Amy');
+    const { response, body } = await get(env, `${BASE}/1/row`, { cookie });
+    expect(response.status).toBe(200);
+    expect(body.startsWith('<tr')).toBe(true);
+    expect(body.match(/<tr\b/g).length).toBe(1);
+    expect(body).toContain('Hello there');
+    expect(body).toContain('data-edit-link');
+    expect(body).not.toContain('<html');
+});
+
+test('the row routes only show quotes of this community', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'other', 'not mine', null);
+    for (const path of ['row', 'edit-row']) {
+        expect((await get(env, `${BASE}/1/${path}`, { cookie })).response.status, path).toBe(404);
+    }
+});
+
+test('an inline save returns the normal row and a message for the flash region, and changes the quote', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'old', 'Amy');
+    const { response, body } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'new text', inline: '1', q: '', page: '1' } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Location')).toBe(null);
+    expect(body.startsWith('<tr')).toBe(true);
+    expect(body).toContain('&quot;new text&quot; - 2026');
+    expect(body).toContain('data-edit-link');
+    expect(body).toContain('<template><div hx-swap-oob="innerHTML:#flash-region">' + flashHtml('success', 'Quote #1 saved.') + '</div></template>');
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"new text" - 2026');
+    // The message is not also kept for the next page.
+    expect(response.headers.getSetCookie().some((line) => line.startsWith('__Host-flash=') && !/Max-Age=0/.test(line))).toBe(false);
+});
+
+test('an inline save with an error returns the edit row with the field error and the typed text, status 400', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', '"keep me" - Aly', null);
+    const long = '<i>' + 'y'.repeat(301);
+    const { response, body } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: long, inline: '1' } });
+    expect(response.status).toBe(400);
+    expect(body.startsWith('<tr')).toBe(true);
+    expect(body).toContain('class="error" id="quote-text-1_error"');
+    expect(body).toContain('That quote is too long');
+    expect(inputTag(body, 'quote-text-1')).toContain('aria-invalid="true"');
+    expect(inputTag(body, 'quote-text-1')).toContain('aria-describedby="quote-text-1_error quote-text-hint-1"');
+    expect(body).toContain('value="&lt;i&gt;yyy');
+    expect(body).not.toContain('<i>');
+    expect(body).not.toContain('hx-swap-oob');
+    expect((await getQuote(env.DB, 'main', 1)).text).toBe('"keep me" - Aly');
+});
+
+test('an inline save of a quote that does not exist is a 404', async () => {
+    const { env, cookie } = await setup();
+    expect((await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'x', inline: '1' } })).response.status).toBe(404);
+});
+
+test('a save with inline set to anything but 1 gets the normal redirect to the list', async () => {
+    const { env, cookie } = await setup();
+    await addQuote(env.DB, 'main', 'old', null);
+    const { response } = await post(env, `${BASE}/1/edit`, { cookie, form: { text: 'new', inline: '0' } });
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe(BASE);
 });

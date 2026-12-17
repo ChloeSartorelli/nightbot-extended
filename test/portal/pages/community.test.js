@@ -22,9 +22,12 @@ function quotesInput(body) {
     return tags[0];
 }
 
-// The <label> that holds the quotes checkbox.
+// The <label> of the quotes checkbox.
 function quotesLabel(body) {
-    const labels = (body.match(/<label\b[\s\S]*?<\/label>/g) ?? []).filter((label) => label.includes('value="quotes"'));
+    const id = /\bid="([^"]*)"[^>]*\bvalue="quotes"|\bvalue="quotes"[^>]*\bid="([^"]*)"/.exec(quotesInput(body));
+    const inputId = id?.[1] ?? id?.[2];
+    expect(inputId).toBeTruthy();
+    const labels = (body.match(/<label\b[^>]*>[\s\S]*?<\/label>/g) ?? []).filter((label) => label.includes(`for="${inputId}"`));
     expect(labels.length).toBe(1);
     return labels[0];
 }
@@ -37,7 +40,7 @@ function quotesLinkText(body) {
 
 const hasFeaturesForm = (body) => /<form\b[^>]*action="[^"]*\/features"/.test(body);
 
-test('an admin sees an unticked checkbox for a feature that is off, with no link, and a Save button', async () => {
+test('an admin sees an unticked checkbox for a feature that is off, with no Manage link, and a Save button', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     const { cookie } = await signIn(env, { roles: { main: 'admin' } });
@@ -54,7 +57,7 @@ test('an admin sees an unticked checkbox for a feature that is off, with no link
     expect(body).not.toContain(READ_ONLY_NOTE);
 });
 
-test('an admin sees a ticked checkbox and a link for a feature that is on', async () => {
+test('an admin sees a ticked checkbox and a Manage link for a feature that is on', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     await enableFeature(env.DB, 'main', 'quotes');
@@ -66,14 +69,14 @@ test('an admin sees a ticked checkbox and a link for a feature that is on', asyn
     expect(body).toContain(QUOTES_LINK);
 });
 
-test('the link to a feature has the feature label in its accessible text', async () => {
+test('the Manage link has the feature label in its accessible text', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     await enableFeature(env.DB, 'main', 'quotes');
     const { cookie } = await signIn(env, { roles: { main: 'admin' } });
     const { body } = await get(env, '/c/main', { cookie });
     const text = quotesLinkText(body);
-    expect(text).toContain('Open');
+    expect(text).toContain('Manage');
     expect(text).toContain('Quotes');
 });
 
@@ -108,7 +111,7 @@ test('an editor sees disabled checkboxes, a read-only note, and no Save button o
     expect(hasFeaturesForm(body)).toBe(false);
 });
 
-test('an editor still gets a link for a feature that is on', async () => {
+test('an editor still gets a Manage link for a feature that is on', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     await enableFeature(env.DB, 'main', 'quotes');
@@ -149,16 +152,155 @@ test('quotes are kept when the feature is turned off and are back when it is tur
     expect((await get(env, '/c/main/quotes', { cookie })).body).toContain('keep me');
 });
 
-test('the People link shows for owners and admins, not editors', async () => {
-    const env = makePortalEnv();
-    await createCommunity(env.DB, 'main');
-    const people = 'href="/c/main/people"';
-    const owner = await signIn(env, { owner: true });
-    const admin = await signIn(env, { roles: { main: 'admin' } });
-    const editor = await signIn(env, { roles: { main: 'editor' } });
-    expect((await get(env, '/c/main', { cookie: owner.cookie })).body).toContain(people);
-    expect((await get(env, '/c/main', { cookie: admin.cookie })).body).toContain(people);
-    expect((await get(env, '/c/main', { cookie: editor.cookie })).body).not.toContain(people);
+// The links of the tab bar, as [text, href, isCurrent]. Empty when there is no tab bar.
+function tabLinks(body) {
+    const nav = /<nav\b[^>]*aria-label="Community sections"[^>]*>([\s\S]*?)<\/nav>/.exec(body)?.[1] ?? '';
+    return [...nav.matchAll(/<a\b([^>]*)>([^<]*)<\/a>/g)].map((match) => [
+        match[2],
+        /\bhref="([^"]*)"/.exec(match[1])?.[1],
+        match[1].includes('aria-current="page"'),
+    ]);
+}
+
+describe('the tab bar', () => {
+    test.each([
+        ['an owner', { owner: true }, ['Features', 'People', 'Secret']],
+        ['an admin', { roles: { main: 'admin' } }, ['Features', 'People', 'Secret']],
+    ])('%s sees the Features, People, and Secret tabs', async (label, options, names) => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, options);
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(tabLinks(body)).toEqual([
+            ['Features', '/c/main', true],
+            ['People', '/c/main/people', false],
+            ['Secret', '/c/main/secret', false],
+        ]);
+        expect(tabLinks(body).map(([name]) => name)).toEqual(names);
+    });
+
+    test('an editor sees no tab bar, and a visible Features heading', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(body).not.toContain('Community sections');
+        expect(body).toContain('<h2>Features</h2>');
+        expect(body).not.toContain('href="/c/main/people"');
+        expect(body).not.toContain('href="/c/main/secret"');
+    });
+
+    test('the current tab is marked on each page, and the tab heading is hidden', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        for (const [path, current] of [['/c/main', 'Features'], ['/c/main/people', 'People'], ['/c/main/secret', 'Secret']]) {
+            const { body } = await get(env, path, { cookie });
+            expect(tabLinks(body).filter(([, , isCurrent]) => isCurrent).map(([name]) => name), path).toEqual([current]);
+            expect(body, path).toContain(`<h2 class="visually-hidden">${current}</h2>`);
+            expect(body, path).toContain('<h1>Name of main</h1>');
+        }
+    });
+
+    test('the page titles name the tab', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const title = async (path) => (await get(env, path, { cookie })).body.match(/<title>([^<]*)<\/title>/)?.[1];
+        expect(await title('/c/main')).toBe('Name of main - Nightbot Extended');
+        expect(await title('/c/main/people')).toBe('People - Name of main - Nightbot Extended');
+        expect(await title('/c/main/secret')).toBe('Secret - Name of main - Nightbot Extended');
+    });
+
+    test('the tab links swap only the region of the page', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(body).toContain('id="community-region"');
+        const link = /<a\b[^>]*href="\/c\/main\/people"[^>]*>/.exec(body)?.[0] ?? '';
+        expect(link).toContain('hx-target="#community-region"');
+        expect(link).toContain('hx-select="#community-region"');
+        expect(link).toContain('hx-swap="outerHTML"');
+        expect(link).toContain('hx-push-url="true"');
+        // The flash region is swapped with the tab, so an old message does not stay.
+        expect(link).toContain('hx-select-oob="#flash-region:innerHTML"');
+        // The tab bar is inside the region, so that the current tab updates.
+        expect(body.indexOf('id="community-region"')).toBeLessThan(body.indexOf('Community sections'));
+    });
+});
+
+describe('the features table', () => {
+    const rowOf = (body, id) => new RegExp(`<tr>(?:(?!</tr>)[\\s\\S])*value="${id}"[\\s\\S]*?</tr>`).exec(body)?.[0] ?? '';
+
+    test('has Feature, On, and Pages columns', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const { body } = await get(env, '/c/main', { cookie });
+        expect([...body.matchAll(/<th>([^<]*)<\/th>/g)].map((match) => match[1])).toEqual(['Feature', 'On', 'Pages']);
+    });
+
+    test.each([false, true])('shows Manage only when the feature is on (on: %s), and always Setup and Usage', async (enabled) => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        if (enabled) {
+            await enableFeature(env.DB, 'main', 'quotes');
+        }
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const row = rowOf((await get(env, '/c/main', { cookie })).body, 'quotes');
+        expect(row).toContain('href="/c/main/features/quotes/setup"');
+        expect(row).toContain('href="/c/main/features/quotes/usage"');
+        expect(row.includes('href="/c/main/quotes"')).toBe(enabled);
+    });
+
+    test('shows no Manage link for an enabled feature without portal pages', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        await enableFeature(env.DB, 'main', 'plain');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const features = {
+            plain: { id: 'plain', label: 'Plain', commands: {} },
+        };
+        const { body } = await get(env, '/c/main', { cookie, features });
+        const row = rowOf(body, 'plain');
+        expect(row).toMatch(/\bchecked\b/);
+        expect(row).not.toContain('Manage');
+        expect(row).toContain('href="/c/main/features/plain/setup"');
+    });
+
+    test('shows the empty text when there are no features', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const { body } = await get(env, '/c/main', { cookie, features: {} });
+        expect(body).toContain('No features yet.');
+        expect(body).not.toContain('<table');
+    });
+});
+
+describe('the secret page', () => {
+    test.each([
+        ['an owner', { owner: true }, 200],
+        ['an admin', { roles: { main: 'admin' } }, 200],
+        ['an editor', { roles: { main: 'editor' } }, 403],
+        ['a user with a role in another community only', { roles: { other: 'admin' } }, 404],
+    ])('%s opening it gets %i', async (label, options, status) => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        await createCommunity(env.DB, 'other');
+        const { cookie } = await signIn(env, options);
+        expect((await get(env, '/c/main/secret', { cookie })).response.status).toBe(status);
+    });
+
+    test('the Features page does not show the secret section', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(body).not.toContain('Rotate secret');
+        expect(body).not.toContain('rotate-dialog');
+    });
 });
 
 test('a community the user has no role in looks the same as one that does not exist', async () => {
@@ -204,7 +346,7 @@ describe('rotating the secret', () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main', SECRET);
         const { cookie } = await signIn(env, options);
-        const page = await get(env, '/c/main', { cookie });
+        const page = await get(env, '/c/main/secret', { cookie });
         expect(hasRotateButton(page.body)).toBe(true);
         expect(page.body).toContain('action="/c/main/secret/rotate"');
         expect(page.body).toMatch(/<button [^>]*commandfor="rotate-dialog"[^>]*command="show-modal"/);
@@ -227,7 +369,8 @@ describe('rotating the secret', () => {
         expect(body).toContain(`$(urlfetch https://${env.BOT_HOST}/${secret}/run?$(query))`);
         expect(await storedHash(env)).toBe(await sha256Hex(secret));
         expect(secret).not.toBe(SECRET);
-        expect(secretFrom((await get(env, '/c/main', { cookie })).body)).toBe(null);
+        expect(secretFrom((await get(env, '/c/main/secret', { cookie })).body)).toBe(null);
+        expect(body).toContain('<h2 class="visually-hidden">Secret</h2>');
     });
 
     test.each([
@@ -263,14 +406,14 @@ describe('rotating the secret', () => {
         expect(await storedHash(env)).not.toBe(await sha256Hex(SECRET));
     });
 
-    test('an editor sees no button or Secret section, and cannot rotate', async () => {
+    test('an editor sees no Secret section, and cannot rotate', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
         const { cookie } = await signIn(env, { roles: { main: 'editor' } });
         const before = await storedHash(env);
         const { body } = await get(env, '/c/main', { cookie });
         expect(hasRotateButton(body)).toBe(false);
-        expect(body).not.toContain('<h2>Secret</h2>');
+        expect(body).not.toContain('Secret</h2>');
         expect(body).not.toContain('rotate-dialog');
         expect((await rotate(env, cookie)).response.status).toBe(403);
         expect(await storedHash(env)).toBe(before);

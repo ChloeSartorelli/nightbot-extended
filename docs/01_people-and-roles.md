@@ -1,9 +1,9 @@
 # People and roles
 
-Open a community in the portal, then People.
+Open a community in the portal, then open its People tab.
 
 - System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, and edit every community. There is always at least one system owner.
-- Admin: can edit their community, turn its features on or off, rotate its secret, and invite and remove editors in it. Admins cannot touch other admins or system owners.
+- Admin: can edit their community, turn its features on or off, rotate its secret (in the Secret tab), and invite and remove editors in it. Admins cannot touch other admins or system owners.
 - Editor: can edit their community only.
 
 A person has one role in a community. An admin can do everything an editor can.
@@ -20,7 +20,7 @@ Invite links stay valid after you remove the person who holds one. Revoke any in
 
 Whoever creates a community or rotates its secret sees the secret once. After you remove a system owner or an admin, rotate the secrets they could have seen.
 
-A system owner who also has a role in a community shows on the People page with a "System owner" tag. Removing their role does not remove their access, because system owners can use every community.
+A system owner who also has a role in a community shows on the People tab with a "System owner" tag. Removing their role does not remove their access, because system owners can use every community.
 
 Sign-in is by invite only. The first time, a person needs an invite link. After that, they sign in with the same login. The very first system owner is the exception ([setup step i](00_setup.md#i-make-yourself-the-first-system-owner)). Someone who signs in with a login that is not linked to a user, and has no valid invite, is refused. No user is made.
 

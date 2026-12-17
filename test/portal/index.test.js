@@ -27,7 +27,7 @@ test('pages contain no inline scripts or styles', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     const { cookie } = await signIn(env, { owner: true });
-    for (const path of ['/', '/communities', '/owners', '/users', '/account', '/c/main', '/c/main/people']) {
+    for (const path of ['/', '/communities', '/owners', '/users', '/account', '/c/main', '/c/main/people', '/c/main/secret']) {
         const { body } = await get(env, path, { cookie });
         // The one script is the portal script, which the CSP allows from this site.
         expect(body.replace('<script type="module" src="/js/portal.js"></script>', ''), path).not.toMatch(/<script/i);
@@ -153,12 +153,12 @@ function createPortalFetch(env, request) {
 test('pages that need a user send signed-out visitors to the home page', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
-    for (const path of ['/communities', '/owners', '/users', '/account', '/c/main', '/c/main/people']) {
+    for (const path of ['/communities', '/owners', '/users', '/account', '/c/main', '/c/main/people', '/c/main/secret']) {
         const { response } = await get(env, path);
         expect(response.status, path).toBe(303);
         expect(response.headers.get('Location'), path).toBe('/');
     }
-    for (const path of ['/communities/create', '/owners/invite', '/c/main/people/invite', '/communities/main/delete']) {
+    for (const path of ['/communities/create', '/owners/invite', '/c/main/people/invite', '/c/main/secret/rotate', '/communities/main/delete']) {
         const { response } = await post(env, path, { form: { name: 'x', confirm: 'Name of main' } });
         expect(response.status, path).toBe(303);
     }

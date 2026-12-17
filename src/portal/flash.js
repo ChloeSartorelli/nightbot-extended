@@ -19,8 +19,9 @@ function isFlash(value) {
         && value.text.length <= FLASH_MAX_LENGTH;
 }
 
+// Returns { type, text }, with the text cut to the length limit.
 // Throws for an unknown type or empty text, because that is a mistake in the code.
-function makeFlash(type, text) {
+export function makeFlash(type, text) {
     const flash = { type, text: String(text).slice(0, FLASH_MAX_LENGTH) };
     if (!isFlash(flash)) {
         throw new Error(`Flash type must be one of ${FLASH_TYPES.join(', ')}, and the text must not be empty.`);

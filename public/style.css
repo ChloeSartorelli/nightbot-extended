@@ -1,10 +1,15 @@
 /* The Content-Security-Policy does not allow inline styles, so all CSS is in this file. */
+/* Spacing scale. Use these for the vertical gaps. */
+:root { --space-1: 0.25rem; --space-2: 0.5rem; --space-3: 1rem; --space-4: 2rem; }
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1d1d1f; background: #f5f5f7; }
 a { color: #0b57d0; }
 main { max-width: 52rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-h1 { margin-top: 0; font-size: 1.6rem; }
-h2 { margin-top: 2rem; font-size: 1.2rem; }
+h1 { margin: 0 0 var(--space-3); font-size: 1.6rem; }
+h2 { margin: var(--space-4) 0 var(--space-2); font-size: 1.2rem; }
+main p, main ul, main ol, main pre { margin-top: 0; margin-bottom: var(--space-3); }
+table, .table-wrap, form.stacked, .buttons, .notice, .banner, .error-summary, .flash { margin-top: 0; margin-bottom: var(--space-3); }
+section { margin-bottom: var(--space-4); }
 .site-header { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; background: #fff; border-bottom: 1px solid #d8d8dc; }
 .site-header nav { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
 .brand { font-weight: 700; text-decoration: none; color: inherit; }
@@ -13,7 +18,7 @@ table { width: 100%; border-collapse: collapse; background: #fff; }
 th, td { padding: 0.5rem 0.75rem; text-align: left; border-bottom: 1px solid #e4e4e8; vertical-align: middle; }
 th { font-size: 0.85rem; color: #555; }
 form { margin: 0; }
-form.stacked { display: grid; gap: 0.75rem; max-width: 24rem; margin: 1rem 0; }
+form.stacked { display: grid; gap: 0.75rem; max-width: 24rem; }
 label { display: grid; gap: 0.25rem; font-weight: 600; }
 label.check { display: inline-flex; gap: 0.5rem; align-items: center; }
 input, select, textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #767680; border-radius: 4px; background: #fff; }
@@ -23,20 +28,20 @@ button[data-disabled-by-htmx] { cursor: progress; }
 button.secondary { background: #fff; color: #0b57d0; }
 button.danger { border-color: #b3261e; background: #b3261e; }
 .site-header button { padding: 0.2rem 0.6rem; background: #fff; color: #0b57d0; }
-.buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 1rem 0; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .error { margin: 0; color: #b3261e; font-weight: 600; }
-.error-summary { margin: 1rem 0; padding: 0.75rem 1rem; border: 1px solid #e0a8a4; border-radius: 4px; background: #fdecea; color: #8c1d18; }
+.error-summary { padding: 0.75rem 1rem; border: 1px solid #e0a8a4; border-radius: 4px; background: #fdecea; color: #8c1d18; }
 .error-summary p { margin: 0 0 0.25rem; font-weight: 600; }
 .error-summary ul { margin: 0; padding-left: 1.25rem; }
 .error-summary a { color: inherit; }
-.flash { margin: 1rem 0; padding: 0.75rem 1rem; border-radius: 4px; }
+.flash { padding: 0.75rem 1rem; border-radius: 4px; }
 .flash.success { border: 1px solid #b8d4b8; background: #eaf6ea; color: #1b4d1b; }
 .flash.error { border: 1px solid #e0a8a4; background: #fdecea; color: #8c1d18; font-weight: 600; }
 .notice { padding: 0.75rem 1rem; border: 1px solid #b8d4b8; border-radius: 4px; background: #eaf6ea; }
 pre { padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid #d8d8dc; border-radius: 4px; }
 .muted { color: #666; }
 form.stacked.wide { max-width: 40rem; }
-form.search { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 1rem 0; }
+form.search { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: var(--space-3); }
 form.search input { flex: 1 1 12rem; }
 td.wrap, p.wrap { overflow-wrap: anywhere; }
 td.actions { white-space: nowrap; }
@@ -47,9 +52,7 @@ button.chip:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }
 .chip-name { min-width: 0; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .banner { padding: 0.5rem 1rem; border: 1px solid #e0c36a; border-radius: 4px; background: #fff4d6; }
-.plain { margin: 0; padding-left: 0; list-style: none; }
-.features { margin-bottom: 1rem; }
-.features li { margin: 0.4rem 0; }
+.plain { padding-left: 0; list-style: none; }
 .table-wrap { overflow-x: auto; }
 td label { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; font-weight: 400; }
 .tag { padding: 0 0.4rem; border: 1px solid #767680; border-radius: 4px; font-size: 0.8rem; font-weight: 700; }
@@ -57,8 +60,28 @@ td label { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; align-items: base
 .chip-tip { width: max-content; max-width: min(24rem, 90vw); margin: 0; inset: auto; padding: 0.25rem 0.5rem; border: 0; border-radius: 4px; background: #222; color: #fff; font-size: 0.8rem; overflow-wrap: normal; white-space: pre-line; }
 .plain code { overflow-wrap: anywhere; }
 /* The confirm dialog of a risky action. */
-dialog[data-confirm-dialog] { width: min(28rem, 92vw); padding: 1rem 1.25rem; border: 1px solid #767680; border-radius: 6px; color: inherit; }
-dialog[data-confirm-dialog]::backdrop { background: rgb(0 0 0 / 0.5); }
-dialog[data-confirm-dialog] h2 { margin-top: 0; }
+dialog[data-confirm-dialog], dialog.confirm-dialog { width: min(28rem, 92vw); padding: 1rem 1.25rem; border: 1px solid #767680; border-radius: 6px; color: inherit; }
+dialog[data-confirm-dialog]::backdrop, dialog.confirm-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog[data-confirm-dialog] h2, dialog.confirm-dialog h2 { margin-top: 0; }
+dialog[data-confirm-dialog] p, dialog.confirm-dialog p { margin-bottom: var(--space-2); }
 dialog[data-confirm-dialog] label { display: grid; gap: 0.25rem; font-weight: 600; }
-dialog[data-confirm-dialog] .buttons { margin-bottom: 0; }
+dialog[data-confirm-dialog] .buttons, dialog.confirm-dialog .buttons { margin-bottom: 0; }
+/* Small buttons that are links, such as the links of a feature. */
+.button.secondary { background: #fff; color: #0b57d0; }
+.button.small { padding: 0.15rem 0.6rem; font-size: 0.9rem; }
+.link-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* The tabs of a community page. */
+.tabs { margin-bottom: var(--space-3); border-bottom: 1px solid #d8d8dc; }
+.tabs ul { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; }
+.tabs a { display: block; padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; color: inherit; text-decoration: none; }
+.tabs a[aria-current="page"] { border-color: #d8d8dc; background: #fff; font-weight: 700; margin-bottom: -1px; padding-bottom: calc(var(--space-2) + 1px); }
+/* The breadcrumb trail. The separator is not in the text. */
+.breadcrumbs { margin-bottom: var(--space-2); font-size: 0.9rem; }
+.breadcrumbs ol { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.breadcrumbs li + li::before { content: "\203A"; margin-right: var(--space-1); color: #666; }
+/* The row of a table that is edited in place. */
+td.actions > button, td.actions > form > button { padding: 0.15rem 0.6rem; font-size: 0.9rem; }
+td.actions form { display: inline; }
+td.actions dialog form { display: block; }
+td .error { margin-top: var(--space-1); }
+td .muted { margin: var(--space-1) 0 0; font-size: 0.85rem; }

@@ -18,7 +18,7 @@ import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from '../features/settings.js';
 import { loadAccess } from './store/users.js';
 import { showHome } from './pages/home.jsx';
 import { showFeatureSetup, showFeatureUsage } from './pages/feature-help.jsx';
-import { openCommunity, rotateSecretAction, saveFeatures, showCommunity } from './pages/community.jsx';
+import { openCommunity, rotateSecretAction, saveFeatures, showCommunity, showSecret } from './pages/community.jsx';
 import {
     inviteMember,
     removeCommunityMember,
@@ -165,11 +165,9 @@ export function createPortal(features = defaultFeatures) {
     // The pattern with /* also matches /c/:community itself.
     app.use(`/c/${COMMUNITY}/*`, requireUser, openCommunity);
     app.get(`/c/${COMMUNITY}`, showCommunity);
-    app.post(
-        `/c/${COMMUNITY}/secret/rotate`,
-        requirePermission('rotateSecret', (c) => ({ communityId: c.get('community').id })),
-        rotateSecretAction,
-    );
+    const rotate = requirePermission('rotateSecret', (c) => ({ communityId: c.get('community').id }));
+    app.get(`/c/${COMMUNITY}/secret`, rotate, showSecret);
+    app.post(`/c/${COMMUNITY}/secret/rotate`, rotate, rotateSecretAction);
 
     app.post(
         `/c/${COMMUNITY}/features`,

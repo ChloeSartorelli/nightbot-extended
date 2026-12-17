@@ -1,4 +1,5 @@
-import { ACTIONS_HEADER, Form, forbiddenPage, page, roleLabel, rowContext, table } from './layout.jsx';
+import { ACTIONS_HEADER, Form, forbiddenPage, roleLabel, rowContext, table } from './layout.jsx';
+import { communityPage } from './community-tabs.jsx';
 import { flashNow, redirectWithError, setFlash } from '../flash.js';
 import { readForm } from '../http.js';
 import { parseUserId } from '../../params.js';
@@ -57,7 +58,7 @@ function inviteForm(communityId, roles) {
     const options = roles.map((role) => <option value={role}>{roleLabel(role)}</option>);
     return (
         <>
-            <h2>Invite someone</h2>
+            <h3>Invite someone</h3>
             <Form class="stacked" method="post" action={`/c/${communityId}/people/invite`}>
                 <label>Role <select name="role">{options}</select></label>
                 <button type="submit">Create invite link</button>
@@ -73,16 +74,14 @@ async function renderPeople(c, community, notice = null) {
     const inviteRoles = ['admin', 'editor'].filter((role) => can(c.get('access'), 'invite', { role, communityId }));
     const canRevoke = (invite) => can(c.get('access'), 'invite', { role: invite.role, communityId });
 
-    return page(c, 'People', (
+    return communityPage(c, 'people', (
         <>
-            <h1>People in {community.name}</h1>
-            <p><a href={`/c/${communityId}`}>Back to {community.name}</a></p>
             {notice}
             <p class="muted">System owners can also use every community.</p>
             {memberTable(c, communityId, members)}
             <p class="muted">{REVOKE_NOTE}.</p>
             {inviteForm(communityId, inviteRoles)}
-            <h2>Pending invites</h2>
+            <h3>Pending invites</h3>
             {pendingInvitesTable(invites, `/c/${communityId}/people/revoke`, canRevoke)}
         </>
     ));

@@ -1,6 +1,6 @@
 import { html } from 'hono/html';
 import { personNames } from './names.jsx';
-import { clearFlash, flashNow, takeFlash } from '../flash.js';
+import { clearFlash, flashNow, makeFlash, takeFlash } from '../flash.js';
 
 // The htmx settings. They keep htmx from adding inline styles or using eval, which the CSP blocks.
 // Error responses (4xx and 5xx) are swapped in, so that the error pages and forms with errors show.
@@ -26,6 +26,10 @@ const HTMX_CONFIG = JSON.stringify({
 // Id of the error summary. src/client/focus.js moves focus to it after a page swap.
 const ERROR_SUMMARY_ID = 'form-error';
 
+// Id of the region that holds the flash message. It is on every page, so a response can swap a new
+// message into it (see flashOutOfBand()). Screen readers hear a change in it.
+export const FLASH_REGION_ID = 'flash-region';
+
 // `c` is the Hono context. The `user` and `access` variables are set when someone is signed in.
 // The title of an error response starts with "Error: ", so screen reader users hear it first.
 export function layout(c, title, body, status = 200) {
@@ -46,7 +50,7 @@ export function layout(c, title, body, status = 200) {
                     {c.get('user') ? userBar(c) : null}
                 </header>
                 <main>
-                    {flashMessage(takeFlash(c))}
+                    <div id={FLASH_REGION_ID} aria-live="polite">{flashMessage(takeFlash(c))}</div>
                     {ownerIdsBanner(c)}
                     {body}
                 </main>
@@ -66,6 +70,19 @@ function flashMessage(flash) {
     }
     const role = flash.type === 'error' ? 'alert' : 'status';
     return <div class={`flash ${flash.type}`} role={role} tabindex="-1">{flash.text}</div>;
+}
+
+// Markup for a response to an htmx request that replaces the content of the flash region. Add it
+// after the main content of the response. `type` is 'success' or 'error'. Like setFlash(), it throws for
+// an unknown type or empty text, and cuts a long text.
+// The <div> is inside a <template> because the HTML parser moves a bare <div> out of a table row.
+export function flashOutOfBand(type, text) {
+    const flash = makeFlash(type, text);
+    return (
+        <template>
+            <div hx-swap-oob={`innerHTML:#${FLASH_REGION_ID}`}>{flashMessage(flash)}</div>
+        </template>
+    );
 }
 
 // A link of the navigation bar. The link to the current page is marked for screen readers.
@@ -227,5 +244,22 @@ export function table(columns, rows) {
                 <tbody>{rows}</tbody>
             </table>
         </div>
+    );
+}
+
+// A breadcrumb trail. `items` is a list of { text, href }. The last item is the current page, so it
+// has no link. The separators are in the CSS.
+export function breadcrumbs(items) {
+    const lastIndex = items.length - 1;
+    const entries = items.map((item, index) => {
+        if (index === lastIndex) {
+            return <li aria-current="page">{item.text}</li>;
+        }
+        return <li>{item.href ? <a href={item.href}>{item.text}</a> : item.text}</li>;
+    });
+    return (
+        <nav aria-label="Breadcrumb" class="breadcrumbs">
+            <ol>{entries}</ol>
+        </nav>
     );
 }

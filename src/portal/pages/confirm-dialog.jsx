@@ -54,3 +54,25 @@ export function confirmDialog({ dialogId, inputId, name, heading, description, a
         </dialog>
     );
 }
+
+// A dialog that asks for a yes or no, with no typed text. Use it for a smaller risk, such as one row of a
+// table. `children` is the text under the heading, `fields` is hidden inputs for the form, and `dialogId`
+// must be different for each dialog on the page. Use confirmOpener() for the button that opens it.
+// It has no data attributes of src/client/confirm-dialog.js, so the script leaves it alone.
+// Focus starts on Cancel, so that Enter does not delete by mistake.
+export function simpleConfirmDialog({ dialogId, heading, children, action, submitLabel, fields = null }) {
+    const titleId = `${dialogId}_title`;
+    return (
+        <dialog id={dialogId} class="confirm-dialog" aria-labelledby={titleId}>
+            <h2 id={titleId}>{heading}</h2>
+            {children}
+            <Form method="post" action={action}>
+                {fields}
+                <div class="buttons">
+                    <button type="submit" class="danger">{submitLabel}</button>
+                    <button type="button" class="secondary" commandfor={dialogId} command="close" autofocus>Cancel</button>
+                </div>
+            </Form>
+        </dialog>
+    );
+}

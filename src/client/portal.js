@@ -3,4 +3,6 @@
 import 'htmx.org';
 import './confirm-dialog.js';
 import './focus.js';
+import './inline-edit.js';
+import './partial-swap.js';
 import './tooltip.js';

@@ -40,6 +40,16 @@ describe.each([
     });
 });
 
+test('the page is the People tab of the community page, with no heading or link of its own', async () => {
+    const env = await setup();
+    const admin = await signIn(env, { roles: { a: 'admin' } });
+    const { body } = await get(env, '/c/a/people', { cookie: admin.cookie });
+    expect(body).toContain('<h1>Name of a</h1>');
+    expect(body).toContain('<h2 class="visually-hidden">People</h2>');
+    expect(body).not.toContain('People in');
+    expect(body).not.toContain('Back to');
+});
+
 test('the page lists members of this community only, with names escaped and the notes shown', async () => {
     const env = await setup();
     await signIn(env, { name: 'Edie <b>', roles: { a: 'editor' } });

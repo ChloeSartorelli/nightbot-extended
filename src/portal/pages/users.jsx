@@ -60,7 +60,7 @@ export async function showDeleteUser(c) {
             <h1>Delete this user?</h1>
             <p>{personNames(user.logins)}</p>
             <p>This deletes the user, their logins, their sessions, and the invites they made that are not used yet. It cannot be undone.</p>
-            <p class="muted">{REVOKE_NOTE} on the community's People page or on the System owners page.</p>
+            <p class="muted">{REVOKE_NOTE} on the community's People tab or on the System owners page.</p>
             <Form method="post" action={`/users/${user.userId}/delete`}>
                 <div class="buttons"><button type="submit" class="danger">Delete</button> <a href="/users">Cancel</a></div>
             </Form>

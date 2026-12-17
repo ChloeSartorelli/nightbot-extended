@@ -17,6 +17,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
     - Pages must still work without JavaScript.
     - Add `hx-boost="false"` to a portal link that redirects to another site. The Twitch and Discord sign-in links are examples. A link whose `href` points to another site needs no attribute, because htmx does not boost it.
     - Use `Form` from `src/portal/pages/layout.jsx` for every form, not a raw `<form>`. It disables the form's submit button while the request runs, so a double click does not send it twice. htmx's `find` selector matches only the first button, so a form must have one submit button. Do not set `hx-disabled-elt` on `<body>`, because htmx logs an error for a link, which has no button.
+    - A link or form that swaps only part of a page must set `hx-select` to the element it expects. If the response does not have that element, the page loads as a full page. See `src/client/partial-swap.js`.
     - The htmx settings are in the `htmx-config` meta tag in `src/portal/pages/layout.jsx`. They turn off inline styles and `eval`, because the CSP blocks both. They swap in 4xx and 5xx responses, so forms with errors and error pages show. They keep no pages in the history cache, and they leave scrolling to `src/client/focus.js`, which moves focus after a swap.
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
 - A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes. Do not drop or rename them in the same update as the code change.
@@ -31,7 +32,7 @@ A feature module is the default export of its folder's `index.js`. Its fields:
   - It matches the slug pattern in `src/portal/slugs.js`.
   - It is not in `RESERVED_COMMUNITY_PATHS` in the same file.
   - No other feature has it.
-- `label`: the text next to the feature's checkbox on the community page.
+- `label`: the name of the feature in the Features table on the community page.
 - `commands`: optional. An object that maps each command name to a command (fields below). The name is the value of the `action` query parameter of the chat API. It must be lowercase letters, digits, and hyphens. The Setup page shows the chat command as `!` followed by the command's name.
   - `modOnly`: required. A boolean. `true` means only the Nightbot channel owner and moderators can run it. `src/bot.js` does the moderator check, so a command must not do it.
   - `run({ db, community, params, user })`: returns the reply as a string. Its arguments are:
@@ -46,11 +47,11 @@ A feature module is the default export of its folder's `index.js`. Its fields:
     - `usage`: required. The usage line, such as `'!quote [number or text]'`.
     - `description`: required. What the command does, in a short paragraph.
     - `examples`: required. A list of `{ input, reply }` strings. It can be empty.
-- `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` has a checkbox on the community page but no link.
+- `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` gets Setup and Usage buttons in the Features table, but no Manage button.
 
 The Worker does not start if two features use the same id or command name. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
 
-The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them. A feature with portal pages must also link to them from its main page. See [Portal pages](#portal-pages).
+The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them. A feature with portal pages must also show `breadcrumbs` and `featureHelpLinks` on its main page. See [Portal pages](#portal-pages).
 
 A new feature starts off in every community. The portal returns a 404 for its pages while it is off, and `src/bot.js` replies that the feature is not enabled. A command must not check whether its feature is on.
 
@@ -75,9 +76,11 @@ In a handler, `c` gives you:
 
 Helpers and errors:
 
-- `featureHelpLinks(communityId, feature)` in `src/portal/pages/feature-help.jsx`: returns the links to the feature's Setup and Usage pages, for the feature's main page (the `'/'` route).
+- `featureHelpLinks(communityId, feature)` in `src/portal/pages/feature-help.jsx`: returns the links "Set up in Nightbot" and "Usage in chat", for the feature's main page (the `'/'` route). Put them under the heading.
+- `breadcrumbs(items)` in `src/portal/pages/layout.jsx`: the trail above the heading. `items` is a list of `{ text, href }`, and the last item is the current page, so it has no link. The main page of a feature shows the community (with a link to its page), then the feature. See the example below.
 - `page` and `notFoundPage` are in `src/portal/pages/layout.jsx`. So are the field error helpers (`fieldError`, `errorSummary`, `fieldErrorMessage`, `fieldAttributes`) and `Form`.
-- `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. Every POST ends with one of these: a success message (`setFlash` or `flashNow`), a field error, or an error flash.
+- `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. A POST that htmx sends and that returns part of a page, such as a table row, adds `flashOutOfBand(type, text)` (from `layout.jsx`) to the response. It puts the message in the flash region of the page. Every POST ends with one of these: a success message (`setFlash`, `flashNow`, or `flashOutOfBand`), a field error, or an error flash.
+- Inline editing of a table row: the row has `data-inline-row`, its input has `data-inline-input`, and its Edit link has `data-edit-link`. `src/client/inline-edit.js` uses these to move focus after a swap. The Edit link, the Save form, and the Cancel button also set `hx-select="[data-inline-row]"` (see [Rules for all code](#rules-for-all-code)). The quotes feature is an example.
 - `redirectWithError(c, href, text)` in `src/portal/flash.js`: redirects (303) to `href` with an error message. Use it when a failed action has no field to fix, for example a button for a person who no longer exists.
 - `NotFoundError` and `RedirectError` are in `src/portal/errors.js`. A handler or a helper can throw them. The portal shows the 404 page for `NotFoundError`. For `RedirectError`, it does what `redirectWithError` does with `href` and `message`.
 - `readForm` and `readFormValues` (for repeated fields, such as checkboxes) are in `src/portal/http.js`.
@@ -110,17 +113,21 @@ Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`,
 1. Create `src/features/hello/portal.jsx`:
 
    ```jsx
-   import { page } from '../../portal/pages/layout.jsx';
+   import { breadcrumbs, page } from '../../portal/pages/layout.jsx';
    import { featureHelpLinks } from '../../portal/pages/feature-help.jsx';
 
    // The portal mounts these routes at /c/:community/hello.
    export function portal(app) {
-       app.get('/', (c) => page(c, 'Hello', (
-           <>
-               <h1>Hello from {c.get('community').name}</h1>
-               <p>{featureHelpLinks(c.get('community').id, c.get('feature'))}</p>
-           </>
-       )));
+       app.get('/', (c) => {
+           const community = c.get('community');
+           return page(c, 'Hello', (
+               <>
+                   {breadcrumbs([{ text: community.name, href: `/c/${community.id}` }, { text: 'Hello' }])}
+                   <h1>Hello from {community.name}</h1>
+                   <p>{featureHelpLinks(community.id, c.get('feature'))}</p>
+               </>
+           ));
+       });
    }
    ```
 

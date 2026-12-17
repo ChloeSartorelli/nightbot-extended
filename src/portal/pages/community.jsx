@@ -2,10 +2,11 @@ import {
     Form,
     fieldError,
     notFoundPage,
-    page,
     rowContext,
+    table,
 } from './layout.jsx';
-import { featureHelpLinks } from './feature-help.jsx';
+import { featureSetupUrl, featureUsageUrl } from './feature-help.jsx';
+import { communityPage } from './community-tabs.jsx';
 import { confirmDialog, confirmLabel, confirmOpener } from './confirm-dialog.jsx';
 import { can } from '../permissions.js';
 import { flashNow, setFlash } from '../flash.js';
@@ -29,70 +30,69 @@ export async function openCommunity(c, next) {
 
 // GET /c/:community
 export async function showCommunity(c) {
-    return renderCommunity(c);
-}
-
-const CONFIRM_ROTATE_ID = 'confirm-rotate';
-const ROTATE_DIALOG_ID = 'rotate-dialog';
-
-// `notice` is shown above the page content, for example a new secret.
-// `errors` are the field errors of the rotate dialog. `typed` is the text that the user typed in it.
-async function renderCommunity(c, { notice = null, errors = [], typed = '', status = 200 } = {}) {
     const community = c.get('community');
     const features = Object.values(c.get('features'));
     const enabledIds = await listEnabledFeatureIds(c.env.DB, community.id);
     const canManage = can(c.get('access'), 'manageFeatures', { communityId: community.id });
 
-    // One checkbox per feature. Every feature gets Setup and Usage links.
-    // Only an enabled feature with portal pages gets an Open link.
-    const items = features.map((feature) => {
+    // Every feature gets Setup and Usage links. Only an enabled feature with portal pages gets Manage.
+    const rows = features.map((feature) => {
         const enabled = enabledIds.has(feature.id);
+        const checkboxId = `feature-${feature.id}`;
         return (
-            <li>
-                <label class="check">
-                    <input type="checkbox" name="feature" value={feature.id} checked={enabled} disabled={!canManage} />
-                    {feature.label}
-                </label>
-                {' '}{featureHelpLinks(community.id, feature)}
-                {enabled && feature.portal ? <>{' '}<a href={`/c/${community.id}/${feature.id}`}>Open{rowContext(feature.label)}</a></> : null}
-            </li>
+            <tr>
+                <td><label for={checkboxId}>{feature.label}</label></td>
+                <td><input id={checkboxId} type="checkbox" name="feature" value={feature.id} checked={enabled} disabled={!canManage} /></td>
+                <td>
+                    <div class="link-buttons">
+                        {enabled && feature.portal
+                            ? <a class="button secondary small" href={`/c/${community.id}/${feature.id}`}>Manage{rowContext(feature.label)}</a>
+                            : null}
+                        <a class="button secondary small" href={featureSetupUrl(community.id, feature.id)}>Setup{rowContext(feature.label)}</a>
+                        <a class="button secondary small" href={featureUsageUrl(community.id, feature.id)}>Usage{rowContext(feature.label)}</a>
+                    </div>
+                </td>
+            </tr>
         );
     });
-    const list = <ul class="plain features">{items}</ul>;
-    const featureSection = canManage
+    if (rows.length === 0) {
+        return communityPage(c, 'features', <p class="muted">No features yet.</p>);
+    }
+    const list = table(['Feature', 'On', 'Pages'], rows);
+    const content = canManage
         ? <Form method="post" action={`/c/${community.id}/features`}>{list}<button type="submit">Save</button></Form>
         : <>{list}<p class="muted">Only admins and system owners can turn features on or off.</p></>;
+    return communityPage(c, 'features', content);
+}
 
-    const people = can(c.get('access'), 'viewPeople', { communityId: community.id })
-        ? <p><a href={`/c/${community.id}/people`}>People</a></p>
-        : null;
-    const secretSection = can(c.get('access'), 'rotateSecret', { communityId: community.id })
-        ? (
-            <>
-                <h2>Secret</h2>
-                <p>The new secret is shown once. Update the Nightbot base commands with it.</p>
-                {confirmOpener({ dialogId: ROTATE_DIALOG_ID, label: 'Rotate secret', class: 'secondary' })}
-                {confirmDialog({
-                    dialogId: ROTATE_DIALOG_ID,
-                    inputId: CONFIRM_ROTATE_ID,
-                    name: community.name,
-                    heading: `Rotate the secret of ${community.name}`,
-                    description: 'The old secret stops working straight away. The new secret is shown once.',
-                    action: `/c/${community.id}/secret/rotate`,
-                    submitLabel: 'Rotate secret',
-                    errors,
-                    typed,
-                })}
-            </>
-        )
-        : null;
-    return page(c, community.name, (
+const CONFIRM_ROTATE_ID = 'confirm-rotate';
+const ROTATE_DIALOG_ID = 'rotate-dialog';
+
+// GET /c/:community/secret
+export async function showSecret(c) {
+    return renderSecret(c);
+}
+
+// `notice` is shown above the text, for example a new secret.
+// `errors` are the field errors of the rotate dialog. `typed` is the text that the user typed in it.
+function renderSecret(c, { notice = null, errors = [], typed = '', status = 200 } = {}) {
+    const community = c.get('community');
+    return communityPage(c, 'secret', (
         <>
-            <h1>{community.name}</h1>
             {notice}
-            {items.length > 0 ? <><h2>Features</h2>{featureSection}</> : <p class="muted">No features yet.</p>}
-            {people}
-            {secretSection}
+            <p>The new secret is shown once. Update the Nightbot base commands with it.</p>
+            {confirmOpener({ dialogId: ROTATE_DIALOG_ID, label: 'Rotate secret', class: 'secondary' })}
+            {confirmDialog({
+                dialogId: ROTATE_DIALOG_ID,
+                inputId: CONFIRM_ROTATE_ID,
+                name: community.name,
+                heading: `Rotate the secret of ${community.name}`,
+                description: 'The old secret stops working straight away. The new secret is shown once.',
+                action: `/c/${community.id}/secret/rotate`,
+                submitLabel: 'Rotate secret',
+                errors,
+                typed,
+            })}
         </>
     ), status);
 }
@@ -114,7 +114,7 @@ export async function rotateSecretAction(c) {
     const typed = form.get('confirm') ?? '';
     if (cleanName(typed) !== community.name) {
         const message = `To rotate the secret, type the community name exactly: ${community.name}`;
-        return renderCommunity(c, { errors: [fieldError(CONFIRM_ROTATE_ID, confirmLabel(community.name), message)], typed, status: 400 });
+        return renderSecret(c, { errors: [fieldError(CONFIRM_ROTATE_ID, confirmLabel(community.name), message)], typed, status: 400 });
     }
     const result = await rotateSecret(c.env.DB, community.id);
     if (!result) {
@@ -122,5 +122,5 @@ export async function rotateSecretAction(c) {
         throw new NotFoundError();
     }
     flashNow(c, 'success', `Secret for "${community.id}" rotated.`);
-    return renderCommunity(c, { notice: secretNotice(c, `New secret for "${community.id}"`, result.secret) });
+    return renderSecret(c, { notice: secretNotice(c, `New secret for "${community.id}"`, result.secret) });
 }

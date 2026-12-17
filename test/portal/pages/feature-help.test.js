@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { get, makePortalEnv, post, signIn } from '../../helpers/portal.js';
-import { featureHelpLinks } from '../../../src/portal/pages/feature-help.jsx';
+import { featureHelpLinks, featureSetupUrl, featureUsageUrl } from '../../../src/portal/pages/feature-help.jsx';
 import { createCommunity, enableFeature } from '../../helpers/communities.js';
 
 const run = async () => 'ok';
@@ -38,7 +38,9 @@ const quiet = {
     label: 'Quiet',
     commands: { ping: { modOnly: false, run, usage: '!ping', description: 'Replies.', examples: [] } },
 };
-const features = { demo, empty, quiet };
+// A feature with portal pages, so that it has a main page when it is on.
+const withPortal = { id: 'withportal', label: 'With portal', commands: {}, portal: () => {} };
+const features = { demo, empty, quiet, withportal: withPortal };
 
 async function setUp(roles = { main: 'editor' }) {
     const env = makePortalEnv();
@@ -228,6 +230,61 @@ test('the chat name of a command is its name with a "!" in front', async () => {
 
 test('featureHelpLinks links to the Setup and Usage pages, with the escaped feature label as hidden context', async () => {
     const html = await featureHelpLinks('main', demo).toString();
-    expect(html).toContain('<a href="/c/main/features/demo/setup">Setup<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
-    expect(html).toContain('<a href="/c/main/features/demo/usage">Usage<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
+    expect(html).toContain('<a href="/c/main/features/demo/setup">Set up in Nightbot<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
+    expect(html).toContain('<a href="/c/main/features/demo/usage">Usage in chat<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
+    expect(html).toContain('</a> · <a ');
+});
+
+test('the URL helpers give the Setup and Usage page URLs, and featureHelpLinks links to them', () => {
+    expect(featureSetupUrl('main', 'demo')).toBe('/c/main/features/demo/setup');
+    expect(featureUsageUrl('main', 'demo')).toBe('/c/main/features/demo/usage');
+    const html = String(featureHelpLinks('main', demo));
+    expect(html).toContain(`href="${featureSetupUrl('main', 'demo')}"`);
+    expect(html).toContain(`href="${featureUsageUrl('main', 'demo')}"`);
+});
+
+test('the setup and usage pages have the new headings and titles', async () => {
+    const { env, cookie } = await setUp();
+    const setupPage = await setup(env, cookie, '/c/main/features/quiet/setup');
+    expect(setupPage.body).toContain('<h1>Set up Quiet in Nightbot</h1>');
+    expect(setupPage.body).toContain('<title>Set up Quiet in Nightbot - Nightbot Extended</title>');
+    const usagePage = await setup(env, cookie, '/c/main/features/quiet/usage');
+    expect(usagePage.body).toContain('<h1>Quiet usage in chat</h1>');
+    expect(usagePage.body).toContain('<title>Quiet usage in chat - Nightbot Extended</title>');
+    const noCommands = await setup(env, cookie, '/c/main/features/empty/setup');
+    expect(noCommands.body).toContain('<h1>Set up Empty in Nightbot</h1>');
+});
+
+test('the setup and usage pages have a breadcrumb above the heading, and the feature links to its page only when it is on and has portal pages', async () => {
+    const { env, cookie } = await setUp();
+    const crumbs = (feature, current, featureCrumb) => (
+        `<nav aria-label="Breadcrumb" class="breadcrumbs"><ol><li><a href="/c/main">Name of main</a></li><li>${featureCrumb}</li><li aria-current="page">${current}</li></ol></nav>`
+    );
+    const pages = [['setup', 'Set up in Nightbot'], ['usage', 'Usage in chat']];
+
+    // Off, with portal pages.
+    for (const [page, current] of pages) {
+        const { body } = await setup(env, cookie, `/c/main/features/withportal/${page}`);
+        expect(body, page).toContain(crumbs('withportal', current, 'With portal'));
+        expect(body.indexOf('class="breadcrumbs"')).toBeLessThan(body.indexOf('<h1>'));
+    }
+    // On, with portal pages.
+    await enableFeature(env.DB, 'main', 'withportal');
+    for (const [page, current] of pages) {
+        const { body } = await setup(env, cookie, `/c/main/features/withportal/${page}`);
+        expect(body, page).toContain(crumbs('withportal', current, '<a href="/c/main/withportal">With portal</a>'));
+    }
+    // On, without portal pages.
+    await enableFeature(env.DB, 'main', 'demo');
+    for (const [page, current] of pages) {
+        const { body } = await setup(env, cookie, `/c/main/features/demo/${page}`);
+        expect(body, page).toContain(crumbs('demo', current, 'Demo &lt;b&gt;'));
+    }
+});
+
+test('the breadcrumb of the real quotes feature links to its list when quotes are on', async () => {
+    const { env, cookie } = await setUp();
+    await enableFeature(env.DB, 'main', 'quotes');
+    const { body } = await get(env, '/c/main/features/quotes/setup', { cookie });
+    expect(body).toContain('<li><a href="/c/main/quotes">Quotes</a></li><li aria-current="page">Set up in Nightbot</li>');
 });

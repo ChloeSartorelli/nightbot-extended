@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { flashNow, setFlash } from '../../../src/portal/flash.js';
-import { Form, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, roleLabel, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
+import { Form, breadcrumbs, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, flashOutOfBand, roleLabel, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
 import { flashHtml, get, htmxConfigFrom, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
 
@@ -220,4 +220,65 @@ test('roleLabel shows the owner role as "System owner", and other roles with a c
     expect(roleLabel('owner')).toBe('System owner');
     expect(roleLabel('admin')).toBe('Admin');
     expect(roleLabel('editor')).toBe('Editor');
+});
+
+describe('breadcrumbs', () => {
+    const render = (items) => String(breadcrumbs(items));
+
+    test('links every item that has an href, and the last item is the current page with no link', () => {
+        const html = render([
+            { text: 'Home', href: '/' },
+            { text: 'Community <b>', href: '/c/main' },
+            { text: 'Quotes', href: '/c/main/quotes' },
+        ]);
+        expect(html).toContain('aria-label="Breadcrumb"');
+        expect(html).toContain('<a href="/">Home</a>');
+        expect(html).toContain('<a href="/c/main">Community &lt;b&gt;</a>');
+        expect(html).toContain('<li aria-current="page">Quotes</li>');
+        expect(html).not.toContain('/c/main/quotes');
+    });
+
+    test('does not put a separator in the text', () => {
+        expect(render([{ text: 'A', href: '/a' }, { text: 'B' }])).not.toContain('\u203A');
+    });
+
+    test('shows an item without an href as plain text', () => {
+        const html = render([{ text: 'Plain' }, { text: 'Last' }]);
+        expect(html).toContain('<li>Plain</li>');
+    });
+});
+
+test('every page has a flash region that is empty when there is no message, and that holds the message when there is one', async () => {
+    const env = makePortalEnv();
+    const { cookie } = await signIn(env, {});
+    const empty = await get(env, '/account', { cookie });
+    expect(empty.body).toContain('<div id="flash-region" aria-live="polite"></div>');
+    const flash = `__Host-flash=${encodeURIComponent(JSON.stringify({ type: 'success', text: 'Saved.' }))}`;
+    const { body } = await get(env, '/account', { cookie: `${cookie}; ${flash}` });
+    expect(body).toContain(`<div id="flash-region" aria-live="polite">${flashHtml('success', 'Saved.')}</div>`);
+    expect(body.match(/id="flash-region"/g)).toHaveLength(1);
+    // The region is in <main>, before the page content.
+    expect(body.indexOf('<main>')).toBeLessThan(body.indexOf('id="flash-region"'));
+});
+
+test('a signed-out page has a flash region too', async () => {
+    const env = makePortalEnv();
+    expect((await get(env, '/')).body).toContain('id="flash-region"');
+});
+
+describe('flashOutOfBand()', () => {
+    test('wraps the message for the flash region in a template', () => {
+        expect(String(flashOutOfBand('error', 'Bad.'))).toBe(
+            `<template><div hx-swap-oob="innerHTML:#flash-region">${flashHtml('error', 'Bad.')}</div></template>`,
+        );
+    });
+
+    test('throws for an unknown type or empty text', () => {
+        expect(() => flashOutOfBand('info', 'Hello.')).toThrow();
+        expect(() => flashOutOfBand('success', '')).toThrow();
+    });
+
+    test('cuts a long text, like setFlash()', () => {
+        expect(String(flashOutOfBand('success', 'a'.repeat(500)))).toContain(`>${'a'.repeat(200)}<`);
+    });
 });
