@@ -1,4 +1,11 @@
-# Backups, rotating a secret, and removing a community
+# Updates, backups, rotating a secret, and removing a community
+
+## Deploying an update
+
+1. If the update adds files to `migrations/`, apply only the new files, with the migration route you chose in [setup step e](00_setup.md#e-create-the-tables). Do this before you push (Option A) or run the deploy command (Option B). The new code can need the new tables or indexes.
+2. Deploy the code, with the option you chose in [setup step f](00_setup.md#f-deploy):
+   - Option A: dashboard. Push to your production branch. Workers Builds then deploys it. To deploy again with no code change, push an empty commit (`git commit --allow-empty`).
+   - Option B: CLI. Run `npm run deploy`. You can run it again at any time.
 
 ## Backups
 

@@ -19,6 +19,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
     - Use `Form` from `src/portal/pages/layout.jsx` for every form, not a raw `<form>`. It disables the form's submit button while the request runs, so a double click does not send it twice. htmx's `find` selector matches only the first button, so a form must have one submit button. Do not set `hx-disabled-elt` on `<body>`, because htmx logs an error for a link, which has no button.
     - The htmx settings are in the `htmx-config` meta tag in `src/portal/pages/layout.jsx`. They turn off inline styles and `eval`, because the CSP blocks both. They swap in 4xx and 5xx responses, so forms with errors and error pages show. They keep no pages in the history cache, and they leave scrolling to `src/client/focus.js`, which moves focus after a swap.
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
+- A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes. Do not drop or rename them in the same update as the code change.
 - Do not put SQL comments in a migration. The D1 dashboard console does not run a pasted file that has them. Explain the schema in [Database tables](#database-tables) instead.
 - JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
 

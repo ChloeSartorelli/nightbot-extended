@@ -51,6 +51,6 @@ There's also a web portal where communities and features can be managed, includi
 - [Setup](docs/00_setup.md): prerequisites, then deploying the Worker and connecting Nightbot.
 - [People and roles](docs/01_people-and-roles.md): invites, roles, and who can do what in the portal.
 - [Live test checklist](docs/02_live-test-checklist.md): checks to run once after setup.
-- [Backups, rotating a secret, and removing a community](docs/03_maintenance.md): looking after the database and the community secrets.
+- [Updates, backups, rotating a secret, and removing a community](docs/03_maintenance.md): deploying updates, and looking after the database and the community secrets.
 - [Adding a feature](docs/04_adding-a-feature.md): the rules for code in this repository, and how to add chat commands and portal pages.
 - [Running tests](docs/05_running-tests.md): how the Worker and browser tests run, and the first-time browser install.
