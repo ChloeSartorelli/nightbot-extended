@@ -20,7 +20,7 @@ Dashboard only: Domain Registration -> Register Domains. Search for a name and b
 ### b. Create the D1 database
 
 - Option A: dashboard. Storage & databases -> D1 SQL database -> Create Database. Name it `nightbot-api`. Copy the database ID.
-- Option B: CLI. Run `npx wrangler login`, then `npx wrangler d1 create nightbot-api`. Copy the `database_id` it prints.
+- Option B: CLI. Run `npx wrangler login`, then `npx wrangler d1 create nightbot-api --update-config=false`. Copy the `database_id` it prints. The flag stops wrangler offering to write the real ID into `wrangler.jsonc`.
 
 ### c. Register the login apps
 
@@ -37,34 +37,51 @@ You need one of these. Each gives you a client ID and a client secret.
 
 Replace `admin.YOURDOMAIN` with your real admin hostname. Keep the client secrets safe, and do not put them in git.
 
-### d. Edit `wrangler.jsonc`
+### d. Set the deploy values
 
-- Replace `REPLACE_WITH_YOUR_DATABASE_ID` with the database ID.
-- In `routes`, replace `bot.example.com` and `admin.example.com` with your real hostnames.
-- Set `BOT_HOST` and `ADMIN_HOST` under `vars` to the same hostnames.
-- Leave `assets` and `triggers` as they are:
-  - `assets` serves the static files in `public/`.
-  - `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due.
+`wrangler.jsonc` holds placeholders only. Your real values stay out of git. `scripts/write-deploy-config.js` writes them into `wrangler.deploy.jsonc` (ignored by git) each time you deploy.
 
-Commit the change and push it to your git host. A dashboard deploy needs this.
+Collect these three values:
+
+- `D1_DATABASE_ID`: the database ID from step b.
+- `BOT_HOST` and `ADMIN_HOST`: your two hostnames, for example `bot.yourdomain.com` and `admin.yourdomain.com`. Use lower case, with no `https://`, port, or path. They must be different.
+
+For a dashboard deploy, you add them in [step f](#f-deploy). For a CLI deploy, create a file named `.env.deploy` in the repo root. Git ignores it. Do not name it `.env`, because `wrangler dev` reads that file as local Worker variables. Put these three lines in it:
+
+```
+D1_DATABASE_ID=00000000-0000-0000-0000-000000000000
+BOT_HOST=bot.yourdomain.com
+ADMIN_HOST=admin.yourdomain.com
+```
+
+The script stops with an error that names the variable if a value is missing or wrong.
+
+Leave `assets` and `triggers` in `wrangler.jsonc` as they are:
+
+- `assets` serves the static files in `public/`.
+- `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due.
 
 ### e. Create the tables
 
 Apply every file in `migrations/`, in order. Each file builds on the files before it.
 
 - Option A: dashboard. Open the database -> Console. Paste the contents of each file in `migrations/` in turn, starting with `0001_initial.sql`, and run each one before you paste the next.
-- Option B: CLI. Run `npm run db:migrate`. It applies every migration that has not been applied yet.
+- Option B: CLI. Run `npm run db:migrate`. It needs the `.env.deploy` file from [step d](#d-set-the-deploy-values). It applies every migration that has not been applied yet.
 
 Pick one route and stay with it. If you use the dashboard console, a later `npm run db:migrate` will try to run `0001` again and fail. When a new migration is added later, apply only the new files.
 
 ### f. Deploy
 
-- Option A: dashboard. Workers & Pages -> Create application -> Import a repository. Connect your GitHub or GitLab repo. Set the project name to `nightbot-api`, the same as `name` in `wrangler.jsonc`, or the build fails. Workers Builds runs `npx wrangler deploy` on each push.
-- Option B: CLI. Run `npx wrangler login`, then `npm run deploy`.
+- Option A: dashboard.
+  1. Workers & Pages -> Create application -> Import a repository. Connect your GitHub or GitLab repo. Set the project name to `nightbot-api`, the same as `name` in `wrangler.jsonc`, or the build fails.
+  2. On the import screen, set the deploy command to `npm run deploy`. Workers Builds runs it on each push.
+  3. Add the three values from [step d](#d-set-the-deploy-values) as build variables. Add them on the import screen if it offers them, or at Worker -> Settings -> Build -> Build variables and secrets. Without them, the first build fails safely with "D1_DATABASE_ID is not set". Add them and retry the build.
+  4. Turn off preview builds: Settings -> Build -> Branch control -> clear "Enable Preview Builds". Non-production builds use the placeholders in `wrangler.jsonc`, so they fail.
+- Option B: CLI. Run `npx wrangler login`, then `npm run deploy`. It needs the `.env.deploy` file from [step d](#d-set-the-deploy-values).
 
 The deploy builds the browser script `public/js/portal.js` from `src/client/` by itself (`build.command` in `wrangler.jsonc`). You do not run a build step. Dashboard builds install the dev dependencies, so esbuild is there.
 
-Either way, `wrangler.jsonc` is the source of truth for routes, variables, and bindings. Change them in that file. A deploy replaces dashboard changes to them.
+Either way, a deploy replaces dashboard changes to the routes, variables, and bindings. Change the hostnames and the database ID in the deploy values from step d. Change everything else in `wrangler.jsonc`. The secrets (step g) and `OWNER_IDS` (step i) are not in that file.
 
 ### g. Set the secrets
 
@@ -91,7 +108,7 @@ If Discord names never refresh, look for a `Name refresh stopped` log line with 
 
 ### h. Check the domains
 
-In the dashboard, open the Worker -> Settings -> Domains & Routes. Check that both custom domains are attached, and that `workers.dev` and preview URLs are disabled. `wrangler.jsonc` sets all of this when you deploy.
+In the dashboard, open the Worker -> Settings -> Domains & Routes. Check that both custom domains are attached, and that `workers.dev` and preview URLs are disabled. The deploy sets all of this.
 
 ### i. Make yourself the first system owner
 

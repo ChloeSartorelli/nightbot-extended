@@ -2,7 +2,7 @@
 
 ## Backups
 
-- CLI: `npm run db:export` writes `backup.sql`. It is ignored by git. The backup also holds the hashes of session tokens and invite tokens, as well as users and quotes. They are hashes only, but treat the file as sensitive and keep it private.
+- CLI: `npm run db:export` writes `backup.sql`. It needs the `.env.deploy` file from [setup step d](00_setup.md#d-set-the-deploy-values). Git ignores the backup. The backup also holds the hashes of session tokens and invite tokens, as well as users and quotes. They are hashes only, but treat the file as sensitive and keep it private.
 - Dashboard: D1 Time Travel can restore the database to a point in the past. Check the D1 dashboard for your plan's window.
 
 ## Rotating a secret

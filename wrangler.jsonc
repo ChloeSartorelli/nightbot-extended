@@ -6,7 +6,8 @@
   "workers_dev": false,
   "preview_urls": false,
 
-  // Replace both hostnames with your own. They must match ADMIN_HOST and BOT_HOST below.
+  // This file holds placeholders only. `npm run deploy` runs scripts/write-deploy-config.js,
+  // which writes wrangler.deploy.jsonc with your database ID and hostnames. See docs/00_setup.md, step d.
   "routes": [
     { "pattern": "bot.example.com", "custom_domain": true },
     { "pattern": "admin.example.com", "custom_domain": true }

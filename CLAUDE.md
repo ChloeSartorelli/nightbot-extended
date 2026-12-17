@@ -10,6 +10,7 @@ A Cloudflare Worker with D1. Nightbot calls it for chat commands, and a small po
 ## Rules
 
 - The rules for code in this repository (plain JavaScript and JSX, migrations, escaping), the feature contract, and the rule for feature tables are in [docs/04_adding-a-feature.md](docs/04_adding-a-feature.md).
+- Real deploy values (database ID, hostnames, `OWNER_IDS`) never go in git. They come from build variables or `.env.deploy` through `scripts/write-deploy-config.js`, or from Worker secrets.
 - The bot URL contains the community secret. Never log a request URL, path, or query. This includes Hono's `logger()` and any other middleware that logs them. Keep invocation logs off in `wrangler.jsonc`.
 - The WAF rule in [docs/00_setup.md](docs/00_setup.md#k-security-rules) (step k) needs the secret length (`SECRET_LENGTH` in `src/crypto.js`). If you change the length, change the rule too.
 - Every portal request that is not GET, HEAD, or OPTIONS must pass the Origin check in `src/portal/index.js`. Only POST changes data, except the OAuth GET routes, which rely on the state cookie and PKCE.

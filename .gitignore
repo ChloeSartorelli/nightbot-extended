@@ -5,3 +5,4 @@ node_modules
 backup*.sql
 public/js/
 .vitest
+wrangler.deploy.jsonc

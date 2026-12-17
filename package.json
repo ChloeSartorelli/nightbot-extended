@@ -8,9 +8,9 @@
   "scripts": {
     "build:client": "esbuild src/client/portal.js --bundle --minify --format=esm --outfile=public/js/portal.js",
     "test": "vitest run",
-    "deploy": "wrangler deploy",
-    "db:migrate": "wrangler d1 migrations apply DB --remote",
-    "db:export": "wrangler d1 export nightbot-api --remote --output backup.sql"
+    "deploy": "node --env-file-if-exists=.env.deploy scripts/write-deploy-config.js && wrangler deploy --config wrangler.deploy.jsonc",
+    "db:migrate": "node --env-file-if-exists=.env.deploy scripts/write-deploy-config.js && wrangler d1 migrations apply DB --remote --config wrangler.deploy.jsonc",
+    "db:export": "node --env-file-if-exists=.env.deploy scripts/write-deploy-config.js && wrangler d1 export nightbot-api --remote --output backup.sql --config wrangler.deploy.jsonc"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.11.3",
