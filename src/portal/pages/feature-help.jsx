@@ -1,6 +1,6 @@
 // The setup and usage pages of a feature. They are built from the feature's `commands`.
 // They open when the feature is off, so people can set up Nightbot before they turn it on.
-import { page, table } from './layout.jsx';
+import { page, rowContext, table } from './layout.jsx';
 import { NotFoundError } from '../errors.js';
 import { isFeatureEnabled } from '../../features/settings.js';
 
@@ -48,6 +48,17 @@ async function offBanner(c, feature) {
             {feature.label} is off for this community. An admin or system owner can turn it on from the{' '}
             <a href={`/c/${community.id}`}>community page</a>.
         </p>
+    );
+}
+
+// Links to the Setup and Usage pages of a feature.
+export function featureHelpLinks(communityId, feature) {
+    const base = `/c/${communityId}/features/${feature.id}`;
+    return (
+        <>
+            <a href={`${base}/setup`}>Setup{rowContext(feature.label)}</a>
+            {' '}<a href={`${base}/usage`}>Usage{rowContext(feature.label)}</a>
+        </>
     );
 }
 

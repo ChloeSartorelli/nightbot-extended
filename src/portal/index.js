@@ -195,6 +195,7 @@ export function createPortal(features = defaultFeatures) {
                 if (!await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id)) {
                     return notFoundPage(c, FEATURE_OFF_MESSAGE);
                 }
+                c.set('feature', feature);
                 await next();
             });
             const featureApp = new Hono();

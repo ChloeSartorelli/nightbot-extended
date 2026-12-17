@@ -230,7 +230,7 @@ const notesFeature = {
     label: 'Notes <b>',
     portal(app) {
         app.get('/*', (c) => page(c, 'Notes', html`<p>notes for ${c.get('community').name}: ${c.req.method} ${c.req.path}</p>`));
-        app.post('/', (c) => page(c, 'Notes', html`<p>posted to ${c.get('community').id}</p>`));
+        app.post('/', (c) => page(c, 'Notes', html`<p>posted to ${c.get('community').id} for ${c.get('feature').id}</p>`));
     },
 };
 const chatOnlyFeature = { id: 'chatonly', label: 'Chat only', commands: {} };
@@ -292,10 +292,10 @@ test('a feature route answers 405 with an Allow header for a method it does not 
     expect(postToDeep.response.headers.get('Allow')).toBe('GET, HEAD');
 });
 
-test('a feature route runs with the community already opened, and signed-out visitors are redirected', async () => {
+test('a feature route runs with the community and the feature already set, and signed-out visitors are redirected', async () => {
     const { env, cookie } = await setUp();
     const result = await post(env, '/c/main/notes', { cookie, features });
-    expect(result.body).toContain('posted to main');
+    expect(result.body).toContain('posted to main for notes');
     const signedOut = await get(env, '/c/main/notes', { features });
     expect(signedOut.response.status).toBe(303);
     expect(signedOut.response.headers.get('Location')).toBe('/');

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { get, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { featureHelpLinks } from '../../../src/portal/pages/feature-help.jsx';
 import { createCommunity, enableFeature } from '../../helpers/communities.js';
 
 const run = async () => 'ok';
@@ -223,4 +224,10 @@ test('the chat name of a command is its name with a "!" in front', async () => {
     const setupBody = (await setup(env, cookie)).body;
     expect(setupBody).toContain('<td><code>!hello</code></td>');
     expect(setupBody).toContain('<code>!commands add !wipe ');
+});
+
+test('featureHelpLinks links to the Setup and Usage pages, with the escaped feature label as hidden context', async () => {
+    const html = await featureHelpLinks('main', demo).toString();
+    expect(html).toContain('<a href="/c/main/features/demo/setup">Setup<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
+    expect(html).toContain('<a href="/c/main/features/demo/usage">Usage<span class="visually-hidden"> Demo &lt;b&gt;</span></a>');
 });

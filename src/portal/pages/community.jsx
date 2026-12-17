@@ -5,6 +5,7 @@ import {
     page,
     rowContext,
 } from './layout.jsx';
+import { featureHelpLinks } from './feature-help.jsx';
 import { confirmDialog, confirmLabel, confirmOpener } from './confirm-dialog.jsx';
 import { can } from '../permissions.js';
 import { flashNow, setFlash } from '../flash.js';
@@ -52,8 +53,7 @@ async function renderCommunity(c, { notice = null, errors = [], typed = '', stat
                     <input type="checkbox" name="feature" value={feature.id} checked={enabled} disabled={!canManage} />
                     {feature.label}
                 </label>
-                {' '}<a href={`/c/${community.id}/features/${feature.id}/setup`}>Setup{rowContext(feature.label)}</a>
-                {' '}<a href={`/c/${community.id}/features/${feature.id}/usage`}>Usage{rowContext(feature.label)}</a>
+                {' '}{featureHelpLinks(community.id, feature)}
                 {enabled && feature.portal ? <>{' '}<a href={`/c/${community.id}/${feature.id}`}>Open{rowContext(feature.label)}</a></> : null}
             </li>
         );

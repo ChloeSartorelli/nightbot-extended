@@ -10,6 +10,7 @@ import {
     rowContext,
     table,
 } from '../../portal/pages/layout.jsx';
+import { featureHelpLinks } from '../../portal/pages/feature-help.jsx';
 import { NotFoundError } from '../../portal/errors.js';
 import { setFlash } from '../../portal/flash.js';
 import { readForm } from '../../portal/http.js';
@@ -143,6 +144,7 @@ async function showList(c, { errors = [], text = '', status = 200 } = {}) {
         <>
             <h1>Quotes in {community.name}</h1>
             <p><a href={`/c/${community.id}`}>Back to {community.name}</a></p>
+            <p>{featureHelpLinks(community.id, c.get('feature'))}</p>
             <Form class="search" role="search" method="get" action={base}>
                 <input name="q" value={state.search} maxlength={MAX_SEARCH_LENGTH} aria-label="Search quotes" />
                 <button type="submit">Search</button>

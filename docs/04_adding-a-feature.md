@@ -50,7 +50,7 @@ A feature module is the default export of its folder's `index.js`. Its fields:
 
 The Worker does not start if two features use the same id or command name. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
 
-The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them.
+The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them. A feature with portal pages must also link to them from its main page. See [Portal pages](#portal-pages).
 
 A new feature starts off in every community. The portal returns a 404 for its pages while it is off, and `src/bot.js` replies that the feature is not enabled. A command must not check whether its feature is on.
 
@@ -70,10 +70,12 @@ In a handler, `c` gives you:
 - `c.get('community')` is `{ id, name }`. See [Database tables](#database-tables) for how to use it in queries.
 - `c.get('user')` is the signed-in user, with `id` and `displayName`.
 - `c.get('access')` is `{ userId, isOwner, roles }`. See `src/portal/permissions.js`.
+- `c.get('feature')` is your feature's definition.
 - `c.env.DB` is the D1 database. `c.env` has the other bindings.
 
 Helpers and errors:
 
+- `featureHelpLinks(communityId, feature)` in `src/portal/pages/feature-help.jsx`: returns the links to the feature's Setup and Usage pages, for the feature's main page (the `'/'` route).
 - `page` and `notFoundPage` are in `src/portal/pages/layout.jsx`. So are the field error helpers (`fieldError`, `errorSummary`, `fieldErrorMessage`, `fieldAttributes`) and `Form`.
 - `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. Every POST ends with one of these: a success message (`setFlash` or `flashNow`), a field error, or an error flash.
 - `redirectWithError(c, href, text)` in `src/portal/flash.js`: redirects (303) to `href` with an error message. Use it when a failed action has no field to fix, for example a button for a person who no longer exists.
@@ -109,10 +111,16 @@ Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`,
 
    ```jsx
    import { page } from '../../portal/pages/layout.jsx';
+   import { featureHelpLinks } from '../../portal/pages/feature-help.jsx';
 
    // The portal mounts these routes at /c/:community/hello.
    export function portal(app) {
-       app.get('/', (c) => page(c, 'Hello', <h1>Hello from {c.get('community').name}</h1>));
+       app.get('/', (c) => page(c, 'Hello', (
+           <>
+               <h1>Hello from {c.get('community').name}</h1>
+               <p>{featureHelpLinks(c.get('community').id, c.get('feature'))}</p>
+           </>
+       )));
    }
    ```
 

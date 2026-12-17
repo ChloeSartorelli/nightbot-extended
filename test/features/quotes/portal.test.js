@@ -81,6 +81,13 @@ test('the list shows number, text, author, date, and Edit and Delete links', asy
     expect(body).not.toContain('not mine');
 });
 
+test('the list links to the Setup and Usage pages of quotes', async () => {
+    const { env, cookie } = await setup();
+    const { body } = await get(env, BASE, { cookie });
+    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/setup"/);
+    expect(body).toMatch(/<a\b[^>]*href="\/c\/main\/features\/quotes\/usage"/);
+});
+
 test('an empty list says so', async () => {
     const { env, cookie } = await setup();
     expect((await get(env, BASE, { cookie })).body).toContain('No quotes yet.');
