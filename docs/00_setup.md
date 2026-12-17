@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - A Cloudflare account.
-- Node runs the wrangler CLI and the tests. Use Node 22.19 or newer (see `engines` in `package.json`). The tests run in Cloudflare's local runtime (workerd), which `npm ci` installs. They need no Cloudflare account and no login. A second set of tests runs in Chromium, so you also need to install a browser for them once (see [Running tests](running-tests.md)).
+- Node runs the wrangler CLI and the tests. Use Node 22.19 or newer (see `engines` in `package.json`). The tests run in Cloudflare's local runtime (workerd), which `npm ci` installs. They need no Cloudflare account and no login. A second set of tests runs in Chromium, so you also need to install a browser for them once (see [Running tests](05_running-tests.md)).
 - A GitHub or GitLab account, if you deploy from the dashboard.
 - A Twitch account or a Discord account, to register a login app. One of the two is enough.
 
@@ -96,7 +96,7 @@ In the dashboard, open the Worker -> Settings -> Domains & Routes. Check that bo
 
 ### i. Make yourself the first system owner
 
-Sign-in is by invite only (see [People and roles](people-and-roles.md)), so the first system owner needs a way in. `OWNER_IDS` is that way. It is only read while nobody is a system owner.
+Sign-in is by invite only (see [People and roles](01_people-and-roles.md)), so the first system owner needs a way in. `OWNER_IDS` is that way. It is only read while nobody is a system owner.
 
 1. Find your user ID for the login you want to use:
    - Discord: in Discord, open Settings -> Advanced and turn on Developer Mode. Then right-click your name and choose Copy User ID.
@@ -113,7 +113,7 @@ To add more system owners, use System owners -> Invite a system owner in the por
 Repeat this for each community. A community is a group that shares quotes, for example one streamer's Twitch channel and Discord server.
 
 1. In the portal, open Communities. Under "Create a community", enter an ID (a-z, 0-9, and "-", up to 32 characters) and a display name.
-2. The portal shows the secret and the Nightbot base command once. Copy them now. Save the secret in a password manager. Only a hash is stored, so a lost secret cannot be recovered. You can only replace it (see [Rotating a secret](maintenance.md#rotating-a-secret)).
+2. The portal shows the secret and the Nightbot base command once. Copy them now. Save the secret in a password manager. Only a hash is stored, so a lost secret cannot be recovered. You can only replace it (see [Rotating a secret](03_maintenance.md#rotating-a-secret)).
 3. Open the community, tick Quotes under Features, then press Save. Until you save the change, `!quote` and the other quote commands reply "That feature isn't enabled for this community."
 
 **Never put a secret in git or post it in chat.**
@@ -161,4 +161,4 @@ Keep `$(query)` as it is in the base commands. Do not change it to `$(querystrin
 
 After the base commands exist, open the community in the portal. Each feature has a Setup page that lists the exact commands to add, in the Nightbot dashboard and in chat. Each feature also has a Usage page that says what the commands do.
 
-When setup is done, work through the [live test checklist](live-test-checklist.md).
+When setup is done, work through the [live test checklist](02_live-test-checklist.md).

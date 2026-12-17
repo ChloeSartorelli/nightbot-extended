@@ -9,9 +9,9 @@
 
 Do this for one community at a time.
 
-1. In the portal, open the community, tick the confirm box, and press "Rotate secret". See [People and roles](people-and-roles.md) for who can do this.
+1. In the portal, open the community, tick the confirm box, and press "Rotate secret". See [People and roles](01_people-and-roles.md) for who can do this.
 2. Copy the new secret and base command. The old secret stops working straight away.
-3. Update that community's two base commands in Nightbot ([setup step l](setup.md#l-nightbot-commands)).
+3. Update that community's two base commands in Nightbot ([setup step l](00_setup.md#l-nightbot-commands)).
 
 ## Removing a community
 

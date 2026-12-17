@@ -22,7 +22,7 @@ Whoever creates a community or rotates its secret sees the secret once. After yo
 
 A system owner who also has a role in a community shows on the People page with a "System owner" tag. Removing their role does not remove their access, because system owners can use every community.
 
-Sign-in is by invite only. The first time, a person needs an invite link. After that, they sign in with the same login. The very first system owner is the exception ([setup step i](setup.md#i-make-yourself-the-first-system-owner)). Someone who signs in with a login that is not linked to a user, and has no valid invite, is refused. No user is made.
+Sign-in is by invite only. The first time, a person needs an invite link. After that, they sign in with the same login. The very first system owner is the exception ([setup step i](00_setup.md#i-make-yourself-the-first-system-owner)). Someone who signs in with a login that is not linked to a user, and has no valid invite, is refused. No user is made.
 
 The portal shows one chip for each distinct name a person has. The mark on a chip is "T" for a Twitch name and "D" for a Discord name. A chip shows "TD" when the Twitch and Discord names are the same. Hover over, tab to, or tap a chip to see the provider and the provider ID.
 

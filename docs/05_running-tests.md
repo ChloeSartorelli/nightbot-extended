@@ -1,6 +1,6 @@
 # Running tests
 
-Run `npm test`. This needs Node (see [Prerequisites](setup.md#prerequisites)). It runs two Vitest projects: `workerd` for the Worker, and `browser` for the scripts in `src/client/`.
+Run `npm test`. This needs Node (see [Prerequisites](00_setup.md#prerequisites)). It runs two Vitest projects: `workerd` for the Worker, and `browser` for the scripts in `src/client/`.
 
 The first time, install the browser that the `browser` project uses. Run `npx playwright install chromium`. On Linux, also run `npx playwright install-deps chromium`, or install the system packages that Chromium needs, if the browser does not start.
 

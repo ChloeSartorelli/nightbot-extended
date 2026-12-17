@@ -4,20 +4,20 @@ A Cloudflare Worker with D1. Nightbot calls it for chat commands, and a small po
 
 ## Commands
 
-- Run the tests with `npm test`. For the Node version, see "Prerequisites" in [docs/setup.md](docs/setup.md). For how the tests work, see [docs/running-tests.md](docs/running-tests.md).
+- Run the tests with `npm test`. For the Node version, see "Prerequisites" in [docs/00_setup.md](docs/00_setup.md). For how the tests work, see [docs/05_running-tests.md](docs/05_running-tests.md).
 - Never run a `wrangler` command that touches Cloudflare (`deploy`, `--remote`, `secret`, `login`) unless asked. The owner deploys.
 
 ## Rules
 
-- The rules for code in this repository (plain JavaScript and JSX, migrations, escaping), the feature contract, and the rule for feature tables are in [docs/adding-a-feature.md](docs/adding-a-feature.md).
+- The rules for code in this repository (plain JavaScript and JSX, migrations, escaping), the feature contract, and the rule for feature tables are in [docs/04_adding-a-feature.md](docs/04_adding-a-feature.md).
 - The bot URL contains the community secret. Never log a request URL, path, or query. This includes Hono's `logger()` and any other middleware that logs them. Keep invocation logs off in `wrangler.jsonc`.
-- The WAF rule in [docs/setup.md](docs/setup.md#k-security-rules) (step k) needs the secret length (`SECRET_LENGTH` in `src/crypto.js`). If you change the length, change the rule too.
+- The WAF rule in [docs/00_setup.md](docs/00_setup.md#k-security-rules) (step k) needs the secret length (`SECRET_LENGTH` in `src/crypto.js`). If you change the length, change the rule too.
 - Every portal request that is not GET, HEAD, or OPTIONS must pass the Origin check in `src/portal/index.js`. Only POST changes data, except the OAuth GET routes, which rely on the state cookie and PKCE.
 - `src/portal/permissions.js` decides portal access to communities, people, owners, users, and feature settings. A user's own account and invite accept do not use it. Check permissions before each read or write.
 - Prefer a well-maintained library to hand-written code where one fits the job.
 - A chat reply must never repeat text that a viewer typed. A viewer could use it to make the bot say anything.
-- Every portal POST shows the user a success or error message (`src/portal/flash.js`). Keep this for new routes. Show errors on the page the user was on, not on a separate error page. See [Portal pages](docs/adding-a-feature.md#portal-pages).
-- Portal links and forms are sent with htmx. The rules are in [Rules for all code](docs/adding-a-feature.md#rules-for-all-code). Keep htmx's history cache off (`historyCacheSize: 0` in `src/portal/pages/layout.jsx`), because some pages show a secret once.
+- Every portal POST shows the user a success or error message (`src/portal/flash.js`). Keep this for new routes. Show errors on the page the user was on, not on a separate error page. See [Portal pages](docs/04_adding-a-feature.md#portal-pages).
+- Portal links and forms are sent with htmx. The rules are in [Rules for all code](docs/04_adding-a-feature.md#rules-for-all-code). Keep htmx's history cache off (`historyCacheSize: 0` in `src/portal/pages/layout.jsx`), because some pages show a secret once.
 - A feature's setup and usage pages are for signed-in users only, and they open even when the feature is off. Ask the owner before making them public.
 - Tests must not reach the network. Mock outbound requests with MSW. Use the Twitch and Discord handlers in `test/helpers/provider-api.js`.
 

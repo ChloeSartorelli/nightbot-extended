@@ -141,8 +141,8 @@ Every table that holds community data must have a `community_id` column with `RE
    ];
    ```
 
-4. If the feature needs tables, add a migration such as `migrations/0002_something.sql`. Follow the table rule above. Apply it the same way you created the tables ([setup step e](setup.md#e-create-the-tables)). Dashboard: paste it into the D1 Console. CLI: run `npm run db:migrate`.
+4. If the feature needs tables, add a migration such as `migrations/0002_something.sql`. Follow the table rule above. Apply it the same way you created the tables ([setup step e](00_setup.md#e-create-the-tables)). Dashboard: paste it into the D1 Console. CLI: run `npm run db:migrate`.
 5. Copy the tests in `test/features/quotes/`, change them for your feature, and run `npm test`.
 6. Deploy.
-7. Turn the feature on for each community that uses it, on the community page (see [setup step j](setup.md#j-add-a-community)).
+7. Turn the feature on for each community that uses it, on the community page (see [setup step j](00_setup.md#j-add-a-community)).
 8. In Nightbot, add each chat command, in each command list that uses the feature. The feature's Setup page in the portal lists the exact commands. For the example, the Setup page shows `!hello` as an alias of `!botapi` with the message `action=hello&name=$(querystring)`.

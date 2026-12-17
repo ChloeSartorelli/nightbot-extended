@@ -15,11 +15,11 @@ Nightbot's docs do not confirm some of these points. Check them once after setup
    - Do not share `wrangler tail` output. It shows full request URLs, including the secret.
 8. Check how cooldowns behave. A cooldown on the alias and a cooldown on the base command may both apply. Test with two people.
 9. Make a `urlfetch` fail on purpose. For example, temporarily use a wrong secret in `!botapi`. Check that Nightbot's error reply in chat does not show the URL. Then put the right secret back.
-10. If you turned on the "Block non-Nightbot" rule ([setup step k](setup.md#k-security-rules)), check that `!quote` still works.
+10. If you turned on the "Block non-Nightbot" rule ([setup step k](00_setup.md#k-security-rules)), check that `!quote` still works.
 11. In a private browser window, sign in with a login that has no account and no invite. Check that you are refused, with a page that says you need an invite. Check that Users does not list a new user.
 12. Open your Account page and add your second login (Twitch or Discord). Sign out, then sign in with the new login. Check that you get the same account. Then try to unlink one login. Check that the last login has no Unlink button.
 13. Check that the header shows one chip for each name. Check that the provider and ID show when you hover over a chip, when you tab to it, and when you tap it. Check that Escape hides them, and that a chip in a table still shows them in full.
-14. Check that, after you set `OWNER_IDS` to an empty string ([setup step i](setup.md#i-make-yourself-the-first-system-owner)) and deployed again, the "OWNER_IDS is no longer needed" banner is gone.
+14. Check that, after you set `OWNER_IDS` to an empty string ([setup step i](00_setup.md#i-make-yourself-the-first-system-owner)) and deployed again, the "OWNER_IDS is no longer needed" banner is gone.
 15. Check the name refresh:
     1. Dashboard: Worker -> Settings -> Trigger Events -> Cron Triggers. Check that the time matches `triggers.crons` in `wrangler.jsonc`.
     2. A login is checked only once every 24 hours, so make your login due first. Run `npx wrangler d1 execute <database name> --remote --command "UPDATE logins SET checked_at = NULL WHERE provider = 'twitch' AND display_name = '<your name>'"`. Or open the database in the Cloudflare dashboard (Storage & databases -> D1 -> your database -> Console) and run the same `UPDATE` statement there. Then change your name on Twitch, and wait for the next hourly run.

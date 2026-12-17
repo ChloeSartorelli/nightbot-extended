@@ -12,7 +12,7 @@ export function randomHex(byteLength) {
 }
 
 // Community secrets are 32 random bytes as hex: always 64 characters.
-// The WAF rule in docs/setup.md, step k, depends on this length. It checks for path length 69 ("/" + 64 + "/run").
+// The WAF rule in docs/00_setup.md, step k, depends on this length. It checks for path length 69 ("/" + 64 + "/run").
 const SECRET_BYTES = 32;
 export const SECRET_LENGTH = SECRET_BYTES * 2;
 
