@@ -19,6 +19,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
     - Use `Form` from `src/portal/pages/layout.jsx` for every form, not a raw `<form>`. It disables the form's submit button while the request runs, so a double click does not send it twice. htmx's `find` selector matches only the first button, so a form must have one submit button. Do not set `hx-disabled-elt` on `<body>`, because htmx logs an error for a link, which has no button.
     - The htmx settings are in the `htmx-config` meta tag in `src/portal/pages/layout.jsx`. They turn off inline styles and `eval`, because the CSP blocks both. They swap in 4xx and 5xx responses, so forms with errors and error pages show. They keep no pages in the history cache, and they leave scrolling to `src/client/focus.js`, which moves focus after a swap.
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
+- Do not put SQL comments in a migration. The D1 dashboard console does not run a pasted file that has them. Explain the schema in [Database tables](#database-tables) instead.
 - JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
 
 ## The feature module
@@ -92,6 +93,12 @@ Return a `Response`, for example `page(...)` or `c.redirect(url, 303)`, or throw
 ## Database tables
 
 Every table that holds community data must have a `community_id` column with `REFERENCES communities (id) ON DELETE CASCADE`, so that deleting a community deletes its data. Scope every query by `community.id` and use bound parameters.
+
+All timestamps are UTC text from `datetime('now')`, for example `2026-12-01 09:30:00`.
+
+Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, and `invites.token_hash`.
+
+`community_features.feature_id` has no foreign key, because feature IDs live in code. A missing row means the feature is off.
 
 ## Example
 
