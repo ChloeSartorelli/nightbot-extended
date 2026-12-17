@@ -8,6 +8,7 @@ src/bot.js        Chat API: secret lookup, moderator check, reply cap
 src/features/     One folder per feature (chat commands, portal pages, and SQL), plus the registry
 src/portal/       The portal: auth/ (sign-in), store/ (SQL and rules), pages/ (one file per set of pages)
 src/client/       Browser scripts, built into public/js/
+src/shared/       Code that the Worker and the browser scripts both use
 public/           The portal CSS and the built scripts
 migrations/       SQL files, applied in order
 test/             Vitest tests (see docs/05_running-tests.md)

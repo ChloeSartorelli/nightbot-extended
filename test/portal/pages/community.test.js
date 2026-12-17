@@ -193,7 +193,7 @@ test('saving features shows a message on the community page, once', async () => 
 });
 
 describe('rotating the secret', () => {
-    const rotate = (env, cookie, form = { confirm: 'yes' }) => post(env, '/c/main/secret/rotate', { cookie, form });
+    const rotate = (env, cookie, form = { confirm: 'Name of main' }) => post(env, '/c/main/secret/rotate', { cookie, form });
     const storedHash = (env) => secretHash(env.DB, 'main');
     const hasRotateButton = (body) => body.includes('Rotate secret</button>');
 
@@ -207,10 +207,17 @@ describe('rotating the secret', () => {
         const page = await get(env, '/c/main', { cookie });
         expect(hasRotateButton(page.body)).toBe(true);
         expect(page.body).toContain('action="/c/main/secret/rotate"');
-        const checkbox = inputTag(page.body, 'confirm-rotate');
-        expect(checkbox).toContain('name="confirm"');
-        expect(checkbox).toContain('value="yes"');
-        expect(checkbox).toContain('required');
+        expect(page.body).toMatch(/<button [^>]*commandfor="rotate-dialog"[^>]*command="show-modal"/);
+        const dialog = /<dialog id="rotate-dialog"[^>]*>/.exec(page.body)?.[0] ?? '';
+        expect(dialog).toContain('data-confirm-name="Name of main"');
+        expect(dialog).not.toContain('data-open');
+        expect(page.body).toContain('<h2 id="rotate-dialog_title">Rotate the secret of Name of main</h2>');
+        expect(page.body).toContain('The old secret stops working straight away.');
+        expect(page.body).toContain('Type <code>Name of main</code> to confirm');
+        const input = inputTag(page.body, 'confirm-rotate');
+        expect(input).toContain('name="confirm"');
+        expect(input).toContain('required');
+        expect(page.body).not.toContain('type="checkbox" name="confirm"');
 
         const { response, body } = await rotate(env, cookie);
         expect(response.status).toBe(200);
@@ -224,10 +231,11 @@ describe('rotating the secret', () => {
     });
 
     test.each([
-        ['an owner, with no confirm', { owner: true }, {}],
-        ['an admin, with no confirm', { roles: { main: 'admin' } }, {}],
-        ['an admin, with a wrong confirm value', { roles: { main: 'admin' } }, { confirm: 'on' }],
-    ])('%s, cannot rotate', async (label, options, form) => {
+        ['an owner, with no confirm', { owner: true }, {}, ''],
+        ['an admin, with no confirm', { roles: { main: 'admin' } }, {}, ''],
+        ['an admin, with the old checkbox value', { roles: { main: 'admin' } }, { confirm: 'yes' }, 'yes'],
+        ['an admin, with a wrong name', { roles: { main: 'admin' } }, { confirm: 'name of main' }, 'name of main'],
+    ])('%s, cannot rotate', async (label, options, form, typed) => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main', SECRET);
         const { cookie } = await signIn(env, options);
@@ -236,11 +244,23 @@ describe('rotating the secret', () => {
         expect(response.status).toBe(400);
         expectFieldError(body, {
             inputId: 'confirm-rotate',
-            label: 'Confirm secret rotation',
-            message: 'Tick the box to confirm that you want to rotate the secret.',
+            label: 'Type Name of main to confirm',
+            message: 'To rotate the secret, type the community name exactly: Name of main',
         });
+        expect(body).toMatch(/<dialog id="rotate-dialog"[^>]*data-open="true"/);
+        expect(inputTag(body, 'confirm-rotate')).toContain(`value="${typed}"`);
         expect(secretFrom(body)).toBe(null);
         expect(await storedHash(env)).toBe(before);
+    });
+
+    test('an admin can rotate with extra spaces in the typed name', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main', SECRET);
+        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
+        const { response, body } = await rotate(env, cookie, { confirm: '  Name   of main ' });
+        expect(response.status).toBe(200);
+        expect(secretFrom(body)).not.toBe(null);
+        expect(await storedHash(env)).not.toBe(await sha256Hex(SECRET));
     });
 
     test('an editor sees no button or Secret section, and cannot rotate', async () => {
@@ -251,6 +271,7 @@ describe('rotating the secret', () => {
         const { body } = await get(env, '/c/main', { cookie });
         expect(hasRotateButton(body)).toBe(false);
         expect(body).not.toContain('<h2>Secret</h2>');
+        expect(body).not.toContain('rotate-dialog');
         expect((await rotate(env, cookie)).response.status).toBe(403);
         expect(await storedHash(env)).toBe(before);
     });
@@ -268,6 +289,6 @@ describe('rotating the secret', () => {
     test('an unknown community is a 404', async () => {
         const env = makePortalEnv();
         const { cookie } = await signIn(env, { owner: true });
-        expect((await post(env, '/c/nope/secret/rotate', { cookie, form: { confirm: 'yes' } })).response.status).toBe(404);
+        expect((await post(env, '/c/nope/secret/rotate', { cookie, form: { confirm: 'nope' } })).response.status).toBe(404);
     });
 });

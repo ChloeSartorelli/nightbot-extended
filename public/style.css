@@ -18,7 +18,8 @@ label { display: grid; gap: 0.25rem; font-weight: 600; }
 label.check { display: inline-flex; gap: 0.5rem; align-items: center; }
 input, select, textarea { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #767680; border-radius: 4px; background: #fff; }
 button, .button { display: inline-block; font: inherit; padding: 0.4rem 0.9rem; border: 1px solid #0b57d0; border-radius: 4px; background: #0b57d0; color: #fff; text-decoration: none; cursor: pointer; }
-button:disabled { opacity: 0.6; cursor: progress; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+button[data-disabled-by-htmx] { cursor: progress; }
 button.secondary { background: #fff; color: #0b57d0; }
 button.danger { border-color: #b3261e; background: #b3261e; }
 .site-header button { padding: 0.2rem 0.6rem; background: #fff; color: #0b57d0; }
@@ -55,3 +56,9 @@ td label { display: inline-flex; flex-wrap: wrap; gap: 0.5rem; align-items: base
 /* The tooltip of a name chip. It is a popover, so it shows in the top layer and a scroll box cannot clip it. */
 .chip-tip { width: max-content; max-width: min(24rem, 90vw); margin: 0; inset: auto; padding: 0.25rem 0.5rem; border: 0; border-radius: 4px; background: #222; color: #fff; font-size: 0.8rem; overflow-wrap: normal; white-space: pre-line; }
 .plain code { overflow-wrap: anywhere; }
+/* The confirm dialog of a risky action. */
+dialog[data-confirm-dialog] { width: min(28rem, 92vw); padding: 1rem 1.25rem; border: 1px solid #767680; border-radius: 6px; color: inherit; }
+dialog[data-confirm-dialog]::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog[data-confirm-dialog] h2 { margin-top: 0; }
+dialog[data-confirm-dialog] label { display: grid; gap: 0.25rem; font-weight: 600; }
+dialog[data-confirm-dialog] .buttons { margin-bottom: 0; }

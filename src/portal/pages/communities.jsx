@@ -8,6 +8,7 @@ import {
     rowContext,
     table,
 } from './layout.jsx';
+import { confirmDialog, confirmLabel, confirmOpener } from './confirm-dialog.jsx';
 import { flashNow, setFlash } from '../flash.js';
 import { NotFoundError } from '../errors.js';
 import { readForm } from '../http.js';
@@ -30,10 +31,10 @@ const CREATE_NAME = { inputId: 'create-name', label: 'Name' };
 // Input ids in a row include the community id, so that they are unique on the page.
 const renameInputId = (id) => `rename-${id}`;
 const confirmInputId = (id) => `confirm-${id}`;
+const deleteDialogId = (id) => `delete-dialog-${id}`;
 
-// The names of the inputs in a row. The rename input has no visible label, so the label is for screen readers.
+// The name of the rename input. It has no visible label, so the name is for screen readers.
 const renameLabel = (community) => `New name for ${community.name}`;
-const confirmLabel = (community) => `Type ${community.name} to confirm`;
 
 // Returns the community in the path. Throws NotFoundError when there is none.
 async function loadCommunity(c) {
@@ -49,8 +50,8 @@ export async function showCommunities(c) {
     return renderCommunities(c);
 }
 
-// `errors` are the field errors of the row forms. `input` maps an input id to the text the user typed.
-function communityRow(community, errors, input) {
+// `renameErrors` and `deleteErrors` are the field errors of the row forms. `input` maps an input id to the text the user typed.
+function communityRow(community, renameErrors, deleteErrors, input) {
     const { id, name } = community;
     const renameId = renameInputId(id);
     const confirmId = confirmInputId(id);
@@ -65,38 +66,42 @@ function communityRow(community, errors, input) {
                         required
                         maxlength={MAX_NAME_LENGTH}
                         aria-label={renameLabel(community)}
-                        {...fieldAttributes(errors, renameId)}
+                        {...fieldAttributes(renameErrors, renameId)}
                     />{' '}
                     <button type="submit" class="secondary">Rename{rowContext(name)}</button>
-                    {fieldErrorMessage(errors, renameId)}
+                    {fieldErrorMessage(renameErrors, renameId)}
                 </Form>
-                <Form method="post" action={`/communities/${id}/delete`}>
-                    <label>
-                        Type <code>{name}</code> to confirm{' '}
-                        <input name="confirm" value={input[confirmId] ?? ''} required autocomplete="off" {...fieldAttributes(errors, confirmId)} />
-                    </label>{' '}
-                    <button type="submit" class="danger">Delete{rowContext(name)}</button>
-                    {fieldErrorMessage(errors, confirmId)}
-                </Form>
+                {confirmOpener({ dialogId: deleteDialogId(id), label: 'Delete', context: name, class: 'danger' })}
+                {confirmDialog({
+                    dialogId: deleteDialogId(id),
+                    inputId: confirmId,
+                    name,
+                    heading: `Delete ${name}`,
+                    description: 'This deletes the community with its quotes, feature settings, roles, and pending invites. Users whose only role was in this community are deleted too. It cannot be undone.',
+                    action: `/communities/${id}/delete`,
+                    submitLabel: 'Delete community',
+                    errors: deleteErrors.filter((error) => error.inputId === confirmId),
+                    typed: input[confirmId] ?? '',
+                })}
             </td>
         </tr>
     );
 }
 
-// `createErrors` are the field errors of the create form, and `rowErrors` are those of a row form.
-// Only one form is submitted at a time, so only one of the two lists has errors.
+// `createErrors`, `renameErrors`, and `deleteErrors` are the field errors of the create, rename, and delete forms.
+// Only one form is submitted at a time, so only one of the three lists has errors.
 // `input` maps an input id to the text the user typed in the form that failed.
-async function renderCommunities(c, { notice = null, createErrors = [], rowErrors = [], input = {}, status = 200 } = {}) {
+async function renderCommunities(c, { notice = null, createErrors = [], renameErrors = [], deleteErrors = [], input = {}, status = 200 } = {}) {
     const communities = await listCommunities(c.env.DB);
     const list = communities.length > 0
-        ? table(['Community', 'Actions'], communities.map((community) => communityRow(community, rowErrors, input)))
+        ? table(['Community', 'Actions'], communities.map((community) => communityRow(community, renameErrors, deleteErrors, input)))
         : <p class="muted">No communities yet.</p>;
-    // The create form shows its own errors. The summary of a row form goes at the top of the page.
+    // The create form and the delete dialogs show their own errors. The summary of a rename error goes at the top of the page.
     return page(c, 'Communities', (
         <>
             <h1>Communities</h1>
             {notice}
-            {errorSummary(rowErrors)}
+            {errorSummary(renameErrors)}
             {list}
             <h2>Create a community</h2>
             <Form class="stacked" method="post" action="/communities/create">
@@ -145,7 +150,7 @@ export async function renameCommunityAction(c) {
     if (result.error) {
         const inputId = renameInputId(id);
         return renderCommunities(c, {
-            rowErrors: [fieldError(inputId, renameLabel(community), result.error)],
+            renameErrors: [fieldError(inputId, renameLabel(community), result.error)],
             input: { [inputId]: name },
             status: 400,
         });
@@ -166,7 +171,7 @@ export async function deleteCommunityAction(c) {
         const inputId = confirmInputId(community.id);
         const message = `To delete "${community.name}", type its name exactly: ${community.name}`;
         return renderCommunities(c, {
-            rowErrors: [fieldError(inputId, confirmLabel(community), message)],
+            deleteErrors: [fieldError(inputId, confirmLabel(community.name), message)],
             input: { [inputId]: form.get('confirm') ?? '' },
             status: 400,
         });

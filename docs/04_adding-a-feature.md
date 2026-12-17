@@ -11,7 +11,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
 
 - Write plain JavaScript. Do not use TypeScript.
 - Write portal HTML as JSX with `hono/jsx`, in `.jsx` files. Files without JSX keep the `.js` extension.
-- Scripts that run in the browser go in `src/client/`. `npm run build:client` bundles them into `public/js/`, which git ignores. The CSP allows scripts from the portal's own host only, so never add an inline script or an event attribute such as `onclick`.
+- Scripts that run in the browser go in `src/client/`. Code that both the Worker and a browser script use goes in `src/shared/`, and must not import anything from the Worker. `npm run build:client` bundles them into `public/js/`, which git ignores. The CSP allows scripts from the portal's own host only, so never add an inline script or an event attribute such as `onclick`.
 - The portal uses [htmx](https://htmx.org/) to send links and forms.
     - `hx-boost` is on `<body>`, so a page swaps in without a full reload.
     - Pages must still work without JavaScript.

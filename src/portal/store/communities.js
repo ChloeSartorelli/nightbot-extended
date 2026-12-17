@@ -1,6 +1,7 @@
 import { randomSecret, sha256Hex } from '../../crypto.js';
 import { SLUG_MAX_LENGTH } from '../slugs.js';
 import { pruneUsersWithoutAccess } from './users.js';
+import { normaliseText } from '../../shared/normalise-text.js';
 
 export const MAX_NAME_LENGTH = 100;
 
@@ -9,7 +10,7 @@ const DUPLICATE_ERROR = 'A community with that name already exists.';
 
 // Returns the cleaned name in NFC form, or null if it is empty or too long.
 export function cleanName(value) {
-    const name = String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+    const name = normaliseText(value);
     return name !== '' && Array.from(name).length <= MAX_NAME_LENGTH ? name : null;
 }
 

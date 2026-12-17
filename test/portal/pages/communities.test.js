@@ -43,14 +43,47 @@ test('the list shows each community with the name escaped', async () => {
     expect(body).toContain('&lt;img src=x');
 });
 
-test('the create form asks only for a name, and the delete form for the name to type', async () => {
+test('the create form asks only for a name', async () => {
     const { env, cookie } = await ownerEnv();
     await createCommunity(env.DB, 'x');
     const { body } = await get(env, '/communities', { cookie });
     expect(body).not.toContain('create-id');
     expect(body).not.toContain('name="id"');
     expect(inputTag(body, 'create-name')).toContain('name="name"');
+});
+
+test('a row has a Delete button that opens a dialog with invoker commands, and no inline confirm input', async () => {
+    const { env, cookie } = await ownerEnv();
+    await createCommunity(env.DB, 'x');
+    const { body } = await get(env, '/communities', { cookie });
+    const opener = /<button [^>]*commandfor="delete-dialog-x"[^>]*>/.exec(body)?.[0] ?? '';
+    expect(opener).toContain('command="show-modal"');
+    expect(opener).toContain('type="button"');
+    expect(body).toContain('Delete<span class="visually-hidden"> Name of x</span></button>');
+    const dialog = /<dialog id="delete-dialog-x"[^>]*>/.exec(body)?.[0] ?? '';
+    expect(dialog).toContain('data-confirm-name="Name of x"');
+    expect(dialog).toContain('aria-labelledby="delete-dialog-x_title"');
+    expect(dialog).toContain('aria-describedby="delete-dialog-x_text"');
+    expect(dialog).not.toContain('data-open');
+    expect(body).toContain('<h2 id="delete-dialog-x_title">Delete Name of x</h2>');
+    expect(body).toContain('id="delete-dialog-x_text"');
+    expect(body).toContain('It cannot be undone.');
     expect(body).toContain('Type <code>Name of x</code> to confirm');
+    expect(body).toContain('action="/communities/x/delete"');
+    expect(inputTag(body, 'confirm-x')).toContain('name="confirm"');
+    expect(body).toContain('>Delete community</button>');
+    expect(/<button [^>]*commandfor="delete-dialog-x"[^>]*command="close"[^>]*>Cancel/.test(body)).toBe(true);
+});
+
+test('dialog ids stay unique when one community id starts with another', async () => {
+    const { env, cookie } = await ownerEnv();
+    await createCommunity(env.DB, 'x');
+    await createCommunity(env.DB, 'x-title');
+    const { body } = await get(env, '/communities', { cookie });
+    const ids = [...body.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+    expect(ids).toContain('delete-dialog-x_title');
+    expect(ids).toContain('delete-dialog-x-title');
+    expect(new Set(ids).size).toBe(ids.length);
 });
 
 test('creating a community shows the Nightbot command with its secret, once', async () => {
@@ -171,6 +204,21 @@ describe('the old rotate route', () => {
 });
 
 describe('deleting', () => {
+    test('with an error only marks the dialog of that row to open', async () => {
+        const { env, cookie } = await ownerEnv();
+        await createCommunity(env.DB, 'main');
+        await createCommunity(env.DB, 'other');
+        const { body } = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'wrong' } });
+        expect(body.match(/data-open="true"/g)).toHaveLength(1);
+        const openingTag = (id) => new RegExp(`<dialog id="${id}"[^>]*>`).exec(body)[0];
+        expect(openingTag('delete-dialog-main')).toMatch(/ open[ >=]/);
+        expect(openingTag('delete-dialog-other')).not.toMatch(/ open[ >=]/);
+        expect(openingTag('delete-dialog-other')).not.toContain('data-open');
+        // The error summary is inside the dialog.
+        const dialog = /<dialog id="delete-dialog-main".*?<\/dialog>/s.exec(body)[0];
+        expect(dialog).toContain('id="form-error"');
+    });
+
     test('with the wrong text typed in is refused, on the same page', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
@@ -183,6 +231,9 @@ describe('deleting', () => {
                 message: 'To delete &quot;Name of main&quot;, type its name exactly: Name of main',
             });
             expect(inputTag(body, 'confirm-main')).toContain(`value="${typed}"`);
+            const tag = /<dialog id="delete-dialog-main"[^>]*>/.exec(body)[0];
+            expect(tag).toMatch(/ open[ >=]/);
+            expect(tag).toContain('data-open="true"');
             expect(await count(env, 'communities'), typed).toBe(1);
         }
     });
@@ -206,7 +257,9 @@ describe('deleting', () => {
     test('with nothing typed in is refused', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
-        expect((await post(env, '/communities/main/delete', { cookie, form: { confirm: '  ' } })).response.status).toBe(400);
+        const { response, body } = await post(env, '/communities/main/delete', { cookie, form: { confirm: '  ' } });
+        expect(response.status).toBe(400);
+        expect(body).toMatch(/<dialog id="delete-dialog-main"[^>]*data-open="true"/);
         expect(await count(env, 'communities')).toBe(1);
     });
 
@@ -225,6 +278,7 @@ test('special characters in a community name are escaped in attribute values', a
     expect(body).toContain(`value="${escaped}"`);
     expect(body).toContain(`aria-label="New name for ${escaped}"`);
     expect(body).toContain(`Type <code>${escaped}</code> to confirm`);
+    expect(body).toContain(`data-confirm-name="${escaped}"`);
     expect(body).not.toContain('" onfocus=');
 
     const failed = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'wrong' } });
@@ -275,15 +329,22 @@ test('the summary of a create error is inside the create form, and the page has 
     expect(body.match(/id="form-error"/g)).toHaveLength(1);
 });
 
-test.each([
-    ['rename', '/communities/a/rename', { name: ' ' }],
-    ['delete', '/communities/a/delete', { confirm: 'nope' }],
-])('the summary of a %s error is near the top of the page, before the list', async (_name, path, form) => {
+test('the summary of a rename error is near the top of the page, before the list', async () => {
     const { env, cookie } = await ownerEnv();
     await createCommunity(env.DB, 'a');
-    const { body } = await post(env, path, { cookie, form });
+    const { body } = await post(env, '/communities/a/rename', { cookie, form: { name: ' ' } });
     const summary = body.indexOf('id="form-error"');
     expect(summary).toBeGreaterThan(body.indexOf('<h1>'));
     expect(summary).toBeLessThan(body.indexOf('<table'));
+    expect(body.match(/id="form-error"/g)).toHaveLength(1);
+});
+
+test('the summary of a delete error is inside the dialog', async () => {
+    const { env, cookie } = await ownerEnv();
+    await createCommunity(env.DB, 'a');
+    const { body } = await post(env, '/communities/a/delete', { cookie, form: { confirm: 'nope' } });
+    const summary = body.indexOf('id="form-error"');
+    expect(summary).toBeGreaterThan(body.indexOf('<dialog id="delete-dialog-a"'));
+    expect(summary).toBeLessThan(body.indexOf('</dialog>'));
     expect(body.match(/id="form-error"/g)).toHaveLength(1);
 });

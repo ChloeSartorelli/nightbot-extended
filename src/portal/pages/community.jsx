@@ -1,19 +1,17 @@
 import {
     Form,
-    errorSummary,
-    fieldAttributes,
     fieldError,
-    fieldErrorMessage,
     notFoundPage,
     page,
     rowContext,
 } from './layout.jsx';
+import { confirmDialog, confirmLabel, confirmOpener } from './confirm-dialog.jsx';
 import { can } from '../permissions.js';
 import { flashNow, setFlash } from '../flash.js';
 import { NotFoundError } from '../errors.js';
 import { secretNotice } from './secret-ui.jsx';
 import { readForm, readFormValues } from '../http.js';
-import { getCommunity, rotateSecret } from '../store/communities.js';
+import { cleanName, getCommunity, rotateSecret } from '../store/communities.js';
 import { listEnabledFeatureIds, saveEnabledFeatures } from '../../features/settings.js';
 
 // Middleware for every route under /c/:community. It runs after the sign-in check.
@@ -34,11 +32,11 @@ export async function showCommunity(c) {
 }
 
 const CONFIRM_ROTATE_ID = 'confirm-rotate';
-const CONFIRM_ROTATE_LABEL = 'Confirm secret rotation';
+const ROTATE_DIALOG_ID = 'rotate-dialog';
 
 // `notice` is shown above the page content, for example a new secret.
-// `errors` are the field errors of the rotate form.
-async function renderCommunity(c, { notice = null, errors = [], status = 200 } = {}) {
+// `errors` are the field errors of the rotate dialog. `typed` is the text that the user typed in it.
+async function renderCommunity(c, { notice = null, errors = [], typed = '', status = 200 } = {}) {
     const community = c.get('community');
     const features = Object.values(c.get('features'));
     const enabledIds = await listEnabledFeatureIds(c.env.DB, community.id);
@@ -73,15 +71,18 @@ async function renderCommunity(c, { notice = null, errors = [], status = 200 } =
             <>
                 <h2>Secret</h2>
                 <p>The new secret is shown once. Update the Nightbot base commands with it.</p>
-                <Form method="post" action={`/c/${community.id}/secret/rotate`}>
-                    {errorSummary(errors)}
-                    <label class="check">
-                        <input type="checkbox" name="confirm" value="yes" required {...fieldAttributes(errors, CONFIRM_ROTATE_ID)} />
-                        I understand that the old secret stops working straight away
-                    </label>
-                    {fieldErrorMessage(errors, CONFIRM_ROTATE_ID)}
-                    <button type="submit" class="secondary">Rotate secret</button>
-                </Form>
+                {confirmOpener({ dialogId: ROTATE_DIALOG_ID, label: 'Rotate secret', class: 'secondary' })}
+                {confirmDialog({
+                    dialogId: ROTATE_DIALOG_ID,
+                    inputId: CONFIRM_ROTATE_ID,
+                    name: community.name,
+                    heading: `Rotate the secret of ${community.name}`,
+                    description: 'The old secret stops working straight away. The new secret is shown once.',
+                    action: `/c/${community.id}/secret/rotate`,
+                    submitLabel: 'Rotate secret',
+                    errors,
+                    typed,
+                })}
             </>
         )
         : null;
@@ -110,9 +111,10 @@ export async function saveFeatures(c) {
 export async function rotateSecretAction(c) {
     const community = c.get('community');
     const form = await readForm(c);
-    if (form.get('confirm') !== 'yes') {
-        const message = 'Tick the box to confirm that you want to rotate the secret.';
-        return renderCommunity(c, { errors: [fieldError(CONFIRM_ROTATE_ID, CONFIRM_ROTATE_LABEL, message)], status: 400 });
+    const typed = form.get('confirm') ?? '';
+    if (cleanName(typed) !== community.name) {
+        const message = `To rotate the secret, type the community name exactly: ${community.name}`;
+        return renderCommunity(c, { errors: [fieldError(CONFIRM_ROTATE_ID, confirmLabel(community.name), message)], typed, status: 400 });
     }
     const result = await rotateSecret(c.env.DB, community.id);
     if (!result) {
