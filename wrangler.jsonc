@@ -16,7 +16,7 @@
     // The portal is served on ADMIN_HOST. The Nightbot API is served on every other hostname.
     "ADMIN_HOST": "admin.example.com",
     "BOT_HOST": "bot.example.com",
-    // Comma-separated owners, for example "twitch:12345,discord:67890". See the README.
+    // Comma-separated owners, for example "twitch:12345,discord:67890". See docs/setup.md, step i.
     "OWNER_IDS": ""
   },
 
@@ -30,7 +30,7 @@
     "directory": "./public"
   },
 
-  // Hourly refresh of login display names. Each run checks the logins that are due (see the README).
+  // Hourly refresh of login display names. Each run checks the logins that are due (see "How it works" in the README).
   "triggers": {
     "crons": ["17 * * * *"]
   },

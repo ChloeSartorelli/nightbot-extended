@@ -1,5 +1,5 @@
 // The feature registry. A feature is one folder under src/features/. The list below holds them.
-// The rules and an example are in the README, section "Adding a feature".
+// The rules and an example are in docs/adding-a-feature.md.
 import { RESERVED_COMMUNITY_PATHS, SLUG_PATTERN } from '../portal/slugs.js';
 import quotes from './quotes/index.js';
 

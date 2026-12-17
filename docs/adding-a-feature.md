@@ -1,0 +1,148 @@
+# Adding a feature
+
+A feature is one folder in `src/features/`. It can have chat commands, portal pages, or both. Follow the pattern of `src/features/quotes/`:
+
+- `store.js`: all SQL and rules for the feature. Chat and the portal both call it, so they always agree.
+- `commands.js`: the chat commands. They are thin wrappers over `store.js`.
+- `portal.jsx`: the portal pages, as Hono routes.
+- `index.js`: the feature itself: its `id`, `label`, `commands`, and `portal`.
+
+## Rules for all code
+
+- Write plain JavaScript. Do not use TypeScript.
+- Write portal HTML as JSX with `hono/jsx`, in `.jsx` files. Files without JSX keep the `.js` extension.
+- Scripts that run in the browser go in `src/client/`. `npm run build:client` bundles them into `public/js/`, which git ignores. The CSP allows scripts from the portal's own host only, so never add an inline script or an event attribute such as `onclick`.
+- The portal uses [htmx](https://htmx.org/) to send links and forms.
+    - `hx-boost` is on `<body>`, so a page swaps in without a full reload.
+    - Pages must still work without JavaScript.
+    - Add `hx-boost="false"` to a portal link that redirects to another site. The Twitch and Discord sign-in links are examples. A link whose `href` points to another site needs no attribute, because htmx does not boost it.
+    - Use `Form` from `src/portal/pages/layout.jsx` for every form, not a raw `<form>`. It disables the form's submit button while the request runs, so a double click does not send it twice. htmx's `find` selector matches only the first button, so a form must have one submit button. Do not set `hx-disabled-elt` on `<body>`, because htmx logs an error for a link, which has no button.
+    - The htmx settings are in the `htmx-config` meta tag in `src/portal/pages/layout.jsx`. They turn off inline styles and `eval`, because the CSP blocks both. They swap in 4xx and 5xx responses, so forms with errors and error pages show. They keep no pages in the history cache, and they leave scrolling to `src/client/focus.js`, which moves focus after a swap.
+- Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
+- JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
+
+## The feature module
+
+A feature module is the default export of its folder's `index.js`. Its fields:
+
+- `id`: a slug for the portal URL `/c/<community>/<id>`. It must follow these rules:
+  - It matches the slug pattern in `src/portal/slugs.js`.
+  - It is not in `RESERVED_COMMUNITY_PATHS` in the same file.
+  - No other feature has it.
+- `label`: the text next to the feature's checkbox on the community page.
+- `commands`: optional. An object that maps each command name to a command (fields below). The name is the value of the `action` query parameter of the chat API. It must be lowercase letters, digits, and hyphens. The Setup page shows the chat command as `!` followed by the command's name.
+  - `modOnly`: required. A boolean. `true` means only the Nightbot channel owner and moderators can run it. `src/bot.js` does the moderator check, so a command must not do it.
+  - `run({ db, community, params, user })`: returns the reply as a string. Its arguments are:
+    - `db`: the D1 database.
+    - `community`: `{ id, name }`.
+    - `params`: the `URLSearchParams` of the query.
+    - `user`: the parsed `Nightbot-User` header, or `null`.
+
+    `run` throws `InvalidUsageError` (from `src/features/errors.js`) for missing or badly formed input. Then `src/bot.js` replies with `Usage:` and the command's `usage` line. It also caps the reply length and stops Discord mentions from pinging.
+  - The portal builds the feature's Setup and Usage pages from these fields, so each command needs them too:
+    - `query`: optional. The part of the Nightbot message after `action=<name>&`, such as `'id=$(querystring)'`. Leave it out when the command takes no input.
+    - `usage`: required. The usage line, such as `'!quote [number or text]'`.
+    - `description`: required. What the command does, in a short paragraph.
+    - `examples`: required. A list of `{ input, reply }` strings. It can be empty.
+- `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` has a checkbox on the community page but no link.
+
+The Worker does not start if two features use the same id or command name. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
+
+The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them.
+
+A new feature starts off in every community. The portal returns a 404 for its pages while it is off, and `src/bot.js` replies that the feature is not enabled. A command must not check whether its feature is on.
+
+## Portal pages
+
+`app` is a [Hono](https://hono.dev) app that the portal mounts at `/c/:community/<id>`, so a route path is relative to that, such as `'/'` or `'/:num/edit'`. Add routes with `app.get` and `app.post`.
+
+Before your routes run, the portal has already checked these things. Do not repeat them.
+
+- The user is signed in.
+- The user can edit that community. A community the user cannot open is a 404 and never reaches your routes.
+- The feature is turned on for that community.
+- A POST comes from the portal's own origin.
+
+In a handler, `c` gives you:
+
+- `c.get('community')` is `{ id, name }`. See [Database tables](#database-tables) for how to use it in queries.
+- `c.get('user')` is the signed-in user, with `id` and `displayName`.
+- `c.get('access')` is `{ userId, isOwner, roles }`. See `src/portal/permissions.js`.
+- `c.env.DB` is the D1 database. `c.env` has the other bindings.
+
+Helpers and errors:
+
+- `page` and `notFoundPage` are in `src/portal/pages/layout.jsx`. So are the field error helpers (`fieldError`, `errorSummary`, `fieldErrorMessage`, `fieldAttributes`) and `Form`.
+- `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. Every POST ends with one of these: a success message (`setFlash` or `flashNow`), a field error, or an error flash.
+- `redirectWithError(c, href, text)` in `src/portal/flash.js`: redirects (303) to `href` with an error message. Use it when a failed action has no field to fix, for example a button for a person who no longer exists.
+- `NotFoundError` and `RedirectError` are in `src/portal/errors.js`. A handler or a helper can throw them. The portal shows the 404 page for `NotFoundError`. For `RedirectError`, it does what `redirectWithError` does with `href` and `message`.
+- `readForm` and `readFormValues` (for repeated fields, such as checkboxes) are in `src/portal/http.js`.
+
+A POST with a mistake in a field the user typed:
+
+- returns the same page with the status 400,
+- keeps the user's input,
+- shows an error summary at the top of the form, and
+- shows the message next to each field.
+
+Any other failed POST redirects back with `redirectWithError`.
+
+Return a `Response`, for example `page(...)` or `c.redirect(url, 303)`, or throw one of the errors above. Throw before any write or flash. A throw does not undo them. A wrong method or an unknown path gets the portal's 405 or 404 page by itself.
+
+## Database tables
+
+Every table that holds community data must have a `community_id` column with `REFERENCES communities (id) ON DELETE CASCADE`, so that deleting a community deletes its data. Scope every query by `community.id` and use bound parameters.
+
+## Example
+
+1. Create `src/features/hello/portal.jsx`:
+
+   ```jsx
+   import { page } from '../../portal/pages/layout.jsx';
+
+   // The portal mounts these routes at /c/:community/hello.
+   export function portal(app) {
+       app.get('/', (c) => page(c, 'Hello', <h1>Hello from {c.get('community').name}</h1>));
+   }
+   ```
+
+2. Create `src/features/hello/index.js`:
+
+   ```js
+   import { portal } from './portal.jsx';
+
+   export default {
+       id: 'hello',
+       label: 'Hello',
+       commands: {
+           hello: {
+               modOnly: false,
+               query: 'name=$(querystring)',
+               usage: '!hello [name]',
+               description: 'Says hello to the name, or to "there" if there is no name.',
+               examples: [{ input: '!hello Aroha', reply: 'Hello Aroha!' }],
+               async run({ params }) {
+                   return `Hello ${params.get('name') ?? 'there'}!`;
+               },
+           },
+       },
+       portal,
+   };
+   ```
+
+3. Add one import and one line to `src/features/index.js`:
+
+   ```js
+   import hello from './hello/index.js';
+
+   const FEATURES = [
+       quotes,
+       hello,
+   ];
+   ```
+
+4. If the feature needs tables, add a migration such as `migrations/0002_something.sql`. Follow the table rule above. Apply it the same way you created the tables ([setup step e](setup.md#e-create-the-tables)). Dashboard: paste it into the D1 Console. CLI: run `npm run db:migrate`.
+5. Copy the tests in `test/features/quotes/`, change them for your feature, and run `npm test`.
+6. Deploy.
+7. Turn the feature on for each community that uses it, on the community page (see [setup step j](setup.md#j-add-a-community)).
+8. In Nightbot, add each chat command, in each command list that uses the feature. The feature's Setup page in the portal lists the exact commands. For the example, the Setup page shows `!hello` as an alias of `!botapi` with the message `action=hello&name=$(querystring)`.
