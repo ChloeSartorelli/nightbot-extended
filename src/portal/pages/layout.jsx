@@ -35,14 +35,14 @@ export function layout(c, title, body, status = 200) {
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
-                <title>{fullTitle} - Nightbot portal</title>
+                <title>{fullTitle} - Nightbot Extended</title>
                 <link rel="stylesheet" href="/style.css" />
                 <meta name="htmx-config" content={HTMX_CONFIG} />
                 <script type="module" src="/js/portal.js"></script>
             </head>
             <body hx-boost="true">
                 <header class="site-header">
-                    <a class="brand" href="/">Nightbot portal</a>
+                    <a class="brand" href="/">Nightbot Extended</a>
                     {c.get('user') ? userBar(c) : null}
                 </header>
                 <main>

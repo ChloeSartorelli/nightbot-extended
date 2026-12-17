@@ -53,10 +53,10 @@ test('an error response has "Error: " in the title, and the error summary is an 
     const env = makePortalEnv();
     const owner = await signIn(env, { owner: true });
     const { body } = await post(env, '/communities/create', { cookie: owner.cookie, form: { name: ' ' } });
-    expect(body).toContain('<title>Error: Communities - Nightbot portal</title>');
+    expect(body).toContain('<title>Error: Communities - Nightbot Extended</title>');
     expect(body).toContain('<div class="error-summary" id="form-error" role="alert" tabindex="-1">');
     const ok = await get(env, '/communities', { cookie: owner.cookie });
-    expect(ok.body).toContain('<title>Communities - Nightbot portal</title>');
+    expect(ok.body).toContain('<title>Communities - Nightbot Extended</title>');
 });
 
 test('a forbidden page has "Error: " in the title', async () => {

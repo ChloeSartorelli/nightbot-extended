@@ -70,7 +70,7 @@ test('the list shows number, text, author, date, and Edit and Delete links', asy
     expect(response.status).toBe(200);
     expect(body).toContain('Hello there');
     expect(body).toContain('Amy');
-    expect(body).toContain('<title>Quotes in Name of main - Nightbot portal</title>');
+    expect(body).toContain('<title>Quotes in Name of main - Nightbot Extended</title>');
     expect(body).toContain('Edit<span class="visually-hidden"> quote 1</span>');
     expect(body).toContain('Delete<span class="visually-hidden"> quote 1</span>');
     expect(body).toContain('role="search"');

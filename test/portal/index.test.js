@@ -206,7 +206,7 @@ test('a database failure returns a 500 error page with the headers, and logs the
     const { response, body } = await get(env, '/', { cookie: '__Host-session=' + 'a'.repeat(43) });
     expect(response.status).toBe(500);
     expect(body).toContain('<div class="flash error" role="alert" tabindex="-1">Something went wrong. If you were saving a change, check whether it was saved, then try again.</div>');
-    expect(body).toContain('<title>Error: Something went wrong - Nightbot portal</title>');
+    expect(body).toContain('<title>Error: Something went wrong - Nightbot Extended</title>');
     expectSecurityHeaders(response);
     expect(errors.mock.calls[0][0].message).toBe('db down');
 });
