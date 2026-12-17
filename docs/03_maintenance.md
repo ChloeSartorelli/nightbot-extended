@@ -15,5 +15,5 @@ Do this for one community at a time.
 
 ## Removing a community
 
-1. In the portal, open Communities. Type the community's ID next to Delete, and press Delete. This also deletes its quotes, feature settings, roles, and pending invites. Users whose only role was in that community are deleted too. It cannot be undone.
+1. In the portal, open Communities. Type the community's name next to Delete, and press Delete. This also deletes its quotes, feature settings, roles, and pending invites. Users whose only role was in that community are deleted too. It cannot be undone.
 2. Delete its Nightbot base commands.

@@ -127,7 +127,7 @@ To add more system owners, use System owners -> Invite a system owner in the por
 
 Repeat this for each community. A community is a group that shares quotes, for example one streamer's Twitch channel and Discord server.
 
-1. In the portal, open Communities. Under "Create a community", enter an ID (a-z, 0-9, and "-", up to 32 characters) and a display name.
+1. In the portal, open Communities. Under "Create a community", enter a name. The portal makes the community's ID from it, for example "My Channel" becomes `my-channel`. The ID is part of the community's page addresses and does not change when you rename the community.
 2. The portal shows the secret and the Nightbot base command once. Copy them now. Save the secret in a password manager. Only a hash is stored, so a lost secret cannot be recovered. You can only replace it (see [Rotating a secret](03_maintenance.md#rotating-a-secret)).
 3. Open the community, tick Quotes under Features, then press Save. Until you save the change, `!quote` and the other quote commands reply "That feature isn't enabled for this community."
 

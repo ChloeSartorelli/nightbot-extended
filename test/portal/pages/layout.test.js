@@ -52,7 +52,7 @@ test('only owners see the owner links, and the header shows the names and a sign
 test('an error response has "Error: " in the title, and the error summary is an alert', async () => {
     const env = makePortalEnv();
     const owner = await signIn(env, { owner: true });
-    const { body } = await post(env, '/communities/create', { cookie: owner.cookie, form: { id: 'BAD', name: 'X' } });
+    const { body } = await post(env, '/communities/create', { cookie: owner.cookie, form: { name: ' ' } });
     expect(body).toContain('<title>Error: Communities - Nightbot portal</title>');
     expect(body).toContain('<div class="error-summary" id="form-error" role="alert" tabindex="-1">');
     const ok = await get(env, '/communities', { cookie: owner.cookie });

@@ -19,9 +19,9 @@ describe('a non-owner', () => {
     });
 
     test.each([
-        ['/communities/create', { id: 'new', name: 'New' }],
+        ['/communities/create', { name: 'New' }],
         ['/communities/a/rename', { name: 'Hacked' }],
-        ['/communities/a/delete', { confirm: 'a' }],
+        ['/communities/a/delete', { confirm: 'Name of a' }],
     ])('cannot post to %s', async (path, form) => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'a');
@@ -43,55 +43,46 @@ test('the list shows each community with the name escaped', async () => {
     expect(body).toContain('&lt;img src=x');
 });
 
-test('the forms say what the ID must be and what to type to delete', async () => {
+test('the create form asks only for a name, and the delete form for the name to type', async () => {
     const { env, cookie } = await ownerEnv();
     await createCommunity(env.DB, 'x');
     const { body } = await get(env, '/communities', { cookie });
-    expect(body).toContain('aria-describedby="id-hint"');
-    expect(body).toContain('Type <code>x</code> to confirm');
+    expect(body).not.toContain('create-id');
+    expect(body).not.toContain('name="id"');
+    expect(inputTag(body, 'create-name')).toContain('name="name"');
+    expect(body).toContain('Type <code>Name of x</code> to confirm');
 });
 
 test('creating a community shows the Nightbot command with its secret, once', async () => {
     const { env, cookie } = await ownerEnv();
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { id: 'main', name: 'My Channel' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'My Channel' } });
     expect(response.status).toBe(200);
     const secret = secretFrom(body);
     expect(secret).not.toBe(null);
     expect(body).toContain(`$(urlfetch https://bot.example.com/${secret}/run?$(query))`);
+    expect(body).toContain('Community &quot;My Channel&quot; created');
     expect(await count(env, 'communities')).toBe(1);
+    expect(await communityName(env, 'my-channel')).toBe('My Channel');
     expect(secretFrom((await get(env, '/communities', { cookie })).body)).toBe(null);
 });
 
-test('creating a community with a bad ID shows the error', async () => {
+test('creating two communities with the same name gives them different IDs', async () => {
     const { env, cookie } = await ownerEnv();
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { id: 'UPPER', name: 'X' } });
-    expect(response.status).toBe(400);
-    expectFieldError(body, { inputId: 'create-id', label: 'ID', message: 'The ID must be 1 to 32 characters: a-z, 0-9, and &quot;-&quot;.' });
-    // The user's input is kept in both fields.
-    expect(inputTag(body, 'create-id')).toContain('value="UPPER"');
-    expect(inputTag(body, 'create-name')).toContain('value="X"');
-    // The ID hint stays in aria-describedby after the error message.
-    expect(inputTag(body, 'create-id')).toContain('aria-describedby="create-id_error id-hint"');
-    expect(await count(env, 'communities')).toBe(0);
+    await post(env, '/communities/create', { cookie, form: { name: 'Same' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'Same' } });
+    expect(response.status).toBe(200);
+    expect(await communityName(env, 'same')).toBe('Same');
+    expect(await communityName(env, 'same-2')).toBe('Same');
+    expect(body).toContain('<span class="muted">same-2</span>');
 });
 
 test('creating a community with a bad name shows the error next to the name', async () => {
     const { env, cookie } = await ownerEnv();
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { id: 'fine', name: '  ' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: '  ' } });
     expect(response.status).toBe(400);
     expectFieldError(body, { inputId: 'create-name', label: 'Name', message: 'The name must be 1 to 100 characters.' });
-    expect(inputTag(body, 'create-id')).toContain('value="fine"');
-    expect(inputTag(body, 'create-id')).not.toContain('aria-invalid');
+    expect(inputTag(body, 'create-name')).toContain('value="  "');
     expect(await count(env, 'communities')).toBe(0);
-});
-
-test('creating a community with an ID that is taken shows the error next to the ID', async () => {
-    const { env, cookie } = await ownerEnv();
-    await createCommunity(env.DB, 'main');
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { id: 'main', name: 'Again' } });
-    expect(response.status).toBe(400);
-    expectFieldError(body, { inputId: 'create-id', label: 'ID', message: 'That ID is already in use.' });
-    expect(await count(env, 'communities')).toBe(1);
 });
 
 test('the list page has no error markup when there is no error', async () => {
@@ -100,7 +91,7 @@ test('the list page has no error markup when there is no error', async () => {
     const { body } = await get(env, '/communities', { cookie });
     expect(body).not.toContain('form-error');
     expect(body).not.toContain('aria-invalid');
-    expect(inputTag(body, 'create-id')).toContain('aria-describedby="id-hint"');
+    expect(inputTag(body, 'create-name')).not.toContain('aria-describedby');
 });
 
 describe('renaming', () => {
@@ -159,26 +150,43 @@ describe('the old rotate route', () => {
 });
 
 describe('deleting', () => {
-    test('with the wrong text typed in is refused', async () => {
+    test('with the wrong text typed in is refused, on the same page', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
-        const { response, body } = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'Main' } });
-        expect(response.status).toBe(400);
-        expectFieldError(body, {
-            inputId: 'confirm-main',
-            label: 'Type main to confirm',
-            message: 'To delete &quot;Name of main&quot;, type its ID exactly: main',
-        });
-        expect(inputTag(body, 'confirm-main')).toContain('value="Main"');
-        expect(await count(env, 'communities')).toBe(1);
+        for (const typed of ['main', 'name of main', 'Name of mai']) {
+            const { response, body } = await post(env, '/communities/main/delete', { cookie, form: { confirm: typed } });
+            expect(response.status, typed).toBe(400);
+            expectFieldError(body, {
+                inputId: 'confirm-main',
+                label: 'Type Name of main to confirm',
+                message: 'To delete &quot;Name of main&quot;, type its name exactly: Name of main',
+            });
+            expect(inputTag(body, 'confirm-main')).toContain(`value="${typed}"`);
+            expect(await count(env, 'communities'), typed).toBe(1);
+        }
     });
 
-    test('with the ID typed in removes the community', async () => {
+    test('with the name typed in removes the community', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
-        const { response } = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'main' } });
+        const { response } = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'Name of main' } });
         expect(response.status).toBe(303);
         expect(await count(env, 'communities')).toBe(0);
+    });
+
+    test('with the name typed in with extra spaces removes the community', async () => {
+        const { env, cookie } = await ownerEnv();
+        await createCommunity(env.DB, 'main');
+        const { response } = await post(env, '/communities/main/delete', { cookie, form: { confirm: '  Name   of main ' } });
+        expect(response.status).toBe(303);
+        expect(await count(env, 'communities')).toBe(0);
+    });
+
+    test('with nothing typed in is refused', async () => {
+        const { env, cookie } = await ownerEnv();
+        await createCommunity(env.DB, 'main');
+        expect((await post(env, '/communities/main/delete', { cookie, form: { confirm: '  ' } })).response.status).toBe(400);
+        expect(await count(env, 'communities')).toBe(1);
     });
 
     test('an unknown community is a 404', async () => {
@@ -195,14 +203,19 @@ test('special characters in a community name are escaped in attribute values', a
     const escaped = 'x&quot; onfocus=&quot;alert(1)&#39; &lt;b&gt;&amp;';
     expect(body).toContain(`value="${escaped}"`);
     expect(body).toContain(`aria-label="New name for ${escaped}"`);
+    expect(body).toContain(`Type <code>${escaped}</code> to confirm`);
     expect(body).not.toContain('" onfocus=');
+
+    const failed = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'wrong' } });
+    expect(failed.body).toContain(`type its name exactly: ${escaped}`);
+    expect(failed.body).not.toContain('" onfocus=');
 });
 
 test('creating a community confirms it on the page that shows the secret, and only once', async () => {
     const { env, cookie } = await ownerEnv();
-    const { response, body } = await post(env, '/communities/create', { cookie, form: { id: 'new', name: 'New' } });
+    const { response, body } = await post(env, '/communities/create', { cookie, form: { name: 'New' } });
     expect(response.status).toBe(200);
-    expect(body).toContain(flashHtml('success', 'Community &quot;new&quot; created.'));
+    expect(body).toContain(flashHtml('success', 'Community &quot;New&quot; created.'));
     expect(response.headers.getSetCookie().join('\n')).not.toContain('__Host-flash=');
     expect((await get(env, '/communities', { cookie })).body).not.toContain('class="flash');
 });
@@ -215,14 +228,14 @@ test('renaming and deleting a community each show a message on the next page, on
     expect(renamed.body).toContain(flashHtml('success', 'Community renamed to &quot;Fresh&quot;.'));
     expect((await get(env, '/communities', { cookie })).body).not.toContain('class="flash');
 
-    const deleted = await followRedirect(env, cookie, await post(env, '/communities/a/delete', { cookie, form: { confirm: 'a' } }));
-    expect(deleted.body).toContain(flashHtml('success', 'Community &quot;a&quot; deleted.'));
+    const deleted = await followRedirect(env, cookie, await post(env, '/communities/a/delete', { cookie, form: { confirm: 'Fresh' } }));
+    expect(deleted.body).toContain(flashHtml('success', 'Community &quot;Fresh&quot; deleted.'));
 });
 
 test('a refused create, rename, or delete is a 400 with an alert summary and no flash message', async () => {
     const { env, cookie } = await ownerEnv();
     await createCommunity(env.DB, 'a');
-    for (const [path, form] of [['/communities/create', { id: 'BAD', name: 'X' }], ['/communities/a/rename', { name: ' ' }], ['/communities/a/delete', { confirm: 'nope' }]]) {
+    for (const [path, form] of [['/communities/create', { name: ' ' }], ['/communities/a/rename', { name: ' ' }], ['/communities/a/delete', { confirm: 'nope' }]]) {
         const { response, body } = await post(env, path, { cookie, form });
         expect(response.status, path).toBe(400);
         expect(body, path).toContain('id="form-error"');
@@ -233,7 +246,7 @@ test('a refused create, rename, or delete is a 400 with an alert summary and no 
 test('the summary of a create error is inside the create form, and the page has one summary', async () => {
     const { env, cookie } = await ownerEnv();
     await createCommunity(env.DB, 'a');
-    const { body } = await post(env, '/communities/create', { cookie, form: { id: 'BAD', name: 'X' } });
+    const { body } = await post(env, '/communities/create', { cookie, form: { name: ' ' } });
     const summary = body.indexOf('id="form-error"');
     const createForm = body.indexOf('action="/communities/create"');
     expect(summary).toBeGreaterThan(createForm);

@@ -1,7 +1,8 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { makeUser } from '../../helpers/users.js';
 import { sha256Hex } from '../../../src/crypto.js';
+import { SLUG_PATTERN } from '../../../src/portal/slugs.js';
 import {
     MAX_NAME_LENGTH,
     cleanName,
@@ -12,7 +13,13 @@ import {
     listCommunitiesFor,
     renameCommunity,
     rotateSecret,
+    slugFromName,
 } from '../../../src/portal/store/communities.js';
+
+// Adds a community with a chosen ID, with plain SQL.
+async function insertCommunity(db, id, name = id) {
+    await db.prepare("INSERT INTO communities (id, name, secret_hash) VALUES (?, ?, ?)").bind(id, name, `hash-for-${id}`).run();
+}
 
 async function storedHash(db, id) {
     return db.prepare('SELECT secret_hash FROM communities WHERE id = ?').bind(id).first('secret_hash');
@@ -20,32 +27,142 @@ async function storedHash(db, id) {
 
 test('createCommunity returns a 64-character hex secret and stores only its hash', async () => {
     const db = env.DB;
-    const { secret } = await createCommunity(db, 'main', 'Main');
+    const { id, secret } = await createCommunity(db, 'Main');
+    expect(id).toBe('main');
     expect(secret).toMatch(/^[0-9a-f]{64}$/);
-    expect(await storedHash(db, 'main')).toBe(await sha256Hex(secret));
+    expect(await storedHash(db, id)).toBe(await sha256Hex(secret));
     const dump = JSON.stringify((await db.prepare('SELECT * FROM communities').all()).results);
     expect(dump).not.toContain(secret);
-    expect(await getCommunity(db, 'main')).toEqual({ id: 'main', name: 'Main' });
+    expect(await getCommunity(db, id)).toEqual({ id: 'main', name: 'Main' });
 });
 
-test('createCommunity rejects bad IDs and names, and duplicates', async () => {
+test('createCommunity makes the ID from the cleaned name', async () => {
+    const { id } = await createCommunity(env.DB, '  My   Māori Channel! ');
+    expect(id).toBe('my-maori-channel');
+    expect((await getCommunity(env.DB, id)).name).toBe('My Māori Channel!');
+});
+
+test('createCommunity rejects bad names', async () => {
     const db = env.DB;
-    for (const id of ['', 'UPPER', 'has space', 'a_b', 'a'.repeat(33), '../x']) {
-        const result = await createCommunity(db, id, 'Name');
-        expect(result.error, `id: ${id}`).toEqual(expect.any(String));
-        expect(result.field, `id: ${id}`).toBe('id');
-    }
     for (const name of ['', '   ', 'x'.repeat(101), undefined]) {
-        const result = await createCommunity(db, 'ok', name);
+        const result = await createCommunity(db, name);
         expect(result.error, `name: ${name}`).toEqual(expect.any(String));
-        expect(result.field, `name: ${name}`).toBe('name');
+        expect(result.id, `name: ${name}`).toBeUndefined();
     }
     expect((await listCommunities(db)).length).toBe(0);
+});
 
-    await createCommunity(db, 'ok', 'Name');
-    const duplicate = await createCommunity(db, 'ok', 'Other');
-    expect(duplicate.error).toEqual(expect.any(String));
-    expect(duplicate.field).toBe('id');
+test('createCommunity adds a number to an ID that is taken', async () => {
+    const db = env.DB;
+    const ids = [];
+    for (let i = 0; i < 3; i++) {
+        ids.push((await createCommunity(db, 'Same Name')).id);
+    }
+    expect(ids).toEqual(['same-name', 'same-name-2', 'same-name-3']);
+});
+
+test('createCommunity adds a number when a differently named community has the ID', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'my-channel', 'Something else');
+    expect((await createCommunity(db, 'My Channel')).id).toBe('my-channel-2');
+});
+
+test('createCommunity does not mix up IDs that only start the same', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'my-channel-extra');
+    await insertCommunity(db, 'my-channels');
+    expect((await createCommunity(db, 'My Channel')).id).toBe('my-channel');
+});
+
+test('createCommunity fills a gap in the numbers', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a');
+    await insertCommunity(db, 'a-3');
+    expect((await createCommunity(db, 'A')).id).toBe('a-2');
+    expect((await createCommunity(db, 'A')).id).toBe('a-4');
+});
+
+test('createCommunity keeps a long ID within the limit when it adds a number', async () => {
+    const db = env.DB;
+    const name = 'a'.repeat(60);
+    const first = await createCommunity(db, name);
+    const second = await createCommunity(db, name);
+    expect(first.id).toBe('a'.repeat(29));
+    expect(second.id).toBe(`${'a'.repeat(29)}-2`);
+    expect(SLUG_PATTERN.test(second.id)).toBe(true);
+});
+
+test('createCommunity tries the next ID when another request takes the ID first', async () => {
+    const real = env.DB;
+    let raced = false;
+    // The first INSERT loses a race: a row with its ID is added just before it runs.
+    const db = {
+        prepare(sql) {
+            return {
+                bind(...values) {
+                    const statement = real.prepare(sql).bind(...values);
+                    if (raced || !sql.startsWith('INSERT INTO communities')) {
+                        return statement;
+                    }
+                    return {
+                        run: async () => {
+                            raced = true;
+                            await insertCommunity(real, values[0], 'Other');
+                            return statement.run();
+                        },
+                    };
+                },
+            };
+        },
+    };
+    const { id } = await createCommunity(db, 'Race');
+    expect(raced).toBe(true);
+    expect(id).toBe('race-2');
+    expect((await getCommunity(real, 'race')).name).toBe('Other');
+    expect((await getCommunity(real, 'race-2')).name).toBe('Race');
+});
+
+test('createCommunity gives up with an error when every ID is taken', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'busy');
+    for (let n = 2; n <= 99; n++) {
+        await insertCommunity(db, `busy-${n}`);
+    }
+    const result = await createCommunity(db, 'Busy');
+    expect(result.error).toEqual(expect.any(String));
+    expect(result.id).toBeUndefined();
+    expect((await listCommunities(db)).length).toBe(99);
+});
+
+describe('slugFromName', () => {
+    test.each([
+        ['My Channel', 'my-channel'],
+        ['Māori Café Ünïcode', 'maori-cafe-unicode'],
+        ['  Hello,   World!!  ', 'hello-world'],
+        ['--a__b..c--', 'a-b-c'],
+        ['Room 101', 'room-101'],
+        ['🎉🎉', 'community'],
+        ['日本語', 'community'],
+        ['', 'community'],
+        ['---', 'community'],
+    ])('%j becomes %j', (name, expected) => {
+        expect(slugFromName(name)).toBe(expected);
+    });
+
+    test('cuts a long name to leave room for a suffix, without a trailing hyphen', () => {
+        expect(slugFromName('a'.repeat(100))).toBe('a'.repeat(29));
+        // The cut falls just after a hyphen.
+        expect(slugFromName(`${'a'.repeat(28)} bbbb`)).toBe('a'.repeat(28));
+    });
+
+    test('always returns a valid slug that has room for "-99"', () => {
+        const names = ['Ünï Çödé', '!!!', 'x'.repeat(100), 'a b '.repeat(30), '🎉 party', 'İstanbul', 'ﬁne ﬂour', '\u0000'];
+        for (const name of names) {
+            const slug = slugFromName(name);
+            expect(SLUG_PATTERN.test(`${slug}-99`), JSON.stringify(name)).toBe(true);
+            expect(slug.startsWith('-') || slug.endsWith('-'), JSON.stringify(name)).toBe(false);
+        }
+    });
 });
 
 test('cleanName trims and collapses whitespace', () => {
@@ -55,9 +172,13 @@ test('cleanName trims and collapses whitespace', () => {
     expect(cleanName('🎉'.repeat(101))).toBe(null);
 });
 
+test('cleanName gives the NFC form, so a name typed either way matches', () => {
+    expect(cleanName('Ma\u0304ori')).toBe('M\u0101ori');
+});
+
 test('renameCommunity changes the name only', async () => {
     const db = env.DB;
-    const { secret } = await createCommunity(db, 'main', 'Main');
+    const { secret } = await createCommunity(db, 'Main');
     expect(await renameCommunity(db, 'main', 'Renamed')).toEqual({ name: 'Renamed' });
     expect(await getCommunity(db, 'main')).toEqual({ id: 'main', name: 'Renamed' });
     expect(await storedHash(db, 'main')).toBe(await sha256Hex(secret));
@@ -66,7 +187,7 @@ test('renameCommunity changes the name only', async () => {
 
 test('renameCommunity cleans the name itself and rejects bad names', async () => {
     const db = env.DB;
-    await createCommunity(db, 'main', 'Main');
+    await insertCommunity(db, 'main', 'Main');
     expect(await renameCommunity(db, 'main', '  Two   words ')).toEqual({ name: 'Two words' });
     for (const name of ['', '   ', 'x'.repeat(MAX_NAME_LENGTH + 1), undefined]) {
         expect((await renameCommunity(db, 'main', name)).error, String(name)).toEqual(expect.any(String));
@@ -76,7 +197,7 @@ test('renameCommunity cleans the name itself and rejects bad names', async () =>
 
 test('rotateSecret replaces the secret', async () => {
     const db = env.DB;
-    const created = await createCommunity(db, 'main', 'Main');
+    const created = await createCommunity(db, 'Main');
     const rotated = await rotateSecret(db, 'main');
     expect(rotated.secret).toMatch(/^[0-9a-f]{64}$/);
     expect(rotated.secret).not.toBe(created.secret);
@@ -86,8 +207,8 @@ test('rotateSecret replaces the secret', async () => {
 
 test('deleteCommunity cascades to quotes, roles, and invites', async () => {
     const db = env.DB;
-    await createCommunity(db, 'a', 'A');
-    await createCommunity(db, 'b', 'B');
+    await insertCommunity(db, 'a', 'A');
+    await insertCommunity(db, 'b', 'B');
     const user = await makeUser(db, 'twitch', '1', 'Night');
     for (const id of ['a', 'b']) {
         await db.prepare("INSERT INTO quotes (community_id, num, text) VALUES (?, 1, 'q')").bind(id).run();
@@ -107,8 +228,8 @@ test('deleteCommunity cascades to quotes, roles, and invites', async () => {
 
 test('listCommunitiesFor returns all for owners and only role communities for others', async () => {
     const db = env.DB;
-    await createCommunity(db, 'a', 'Alpha');
-    await createCommunity(db, 'b', 'Beta');
+    await insertCommunity(db, 'a', 'Alpha');
+    await insertCommunity(db, 'b', 'Beta');
     const user = await makeUser(db, 'twitch', '1', 'Night');
     await db.prepare("INSERT INTO community_roles VALUES ('b', ?, 'editor')").bind(user.id).run();
 
@@ -120,8 +241,8 @@ test('listCommunitiesFor returns all for owners and only role communities for ot
 
 test('deleteCommunity deletes users who then have no owner flag and no role, and their unused invites', async () => {
     const db = env.DB;
-    await createCommunity(db, 'a', 'A');
-    await createCommunity(db, 'b', 'B');
+    await insertCommunity(db, 'a', 'A');
+    await insertCommunity(db, 'b', 'B');
     const onlyA = await makeUser(db, 'twitch', '1', 'OnlyA');
     const both = await makeUser(db, 'twitch', '2', 'Both');
     const owner = await makeUser(db, 'twitch', '3', 'Owner', { owner: true });

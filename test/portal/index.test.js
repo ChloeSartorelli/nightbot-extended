@@ -104,7 +104,7 @@ async function ownerPostStatus(method, { origin, contentType = 'application/x-ww
     if (fetchSite !== undefined) {
         headers['Sec-Fetch-Site'] = fetchSite;
     }
-    const request = new Request(`${ADMIN_ORIGIN}/communities/create`, { method, headers, body: 'id=x&name=X' });
+    const request = new Request(`${ADMIN_ORIGIN}/communities/create`, { method, headers, body: 'name=X' });
     const response = await createPortalFetch(env, request);
     return { status: response.status, created: await count(env, 'communities') };
 }
@@ -136,7 +136,7 @@ test.each([['cross-site'], ['none']])('a POST with Sec-Fetch-Site %s and no Orig
 test('a POST with the exact Origin is accepted, for a form and for another content type', async () => {
     const env = makePortalEnv();
     const { cookie } = await signIn(env, { owner: true });
-    const form = await post(env, '/communities/create', { cookie, form: { id: 'x', name: 'X' } });
+    const form = await post(env, '/communities/create', { cookie, form: { name: 'X' } });
     expect(form.response.status).toBe(200);
     expect(await count(env, 'communities')).toBe(1);
 
@@ -159,7 +159,7 @@ test('pages that need a user send signed-out visitors to the home page', async (
         expect(response.headers.get('Location'), path).toBe('/');
     }
     for (const path of ['/communities/create', '/owners/invite', '/c/main/people/invite', '/communities/main/delete']) {
-        const { response } = await post(env, path, { form: { id: 'x', name: 'x', confirm: 'main' } });
+        const { response } = await post(env, path, { form: { name: 'x', confirm: 'Name of main' } });
         expect(response.status, path).toBe(303);
     }
     expect(await count(env, 'communities')).toBe(1);

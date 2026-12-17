@@ -12,9 +12,9 @@ import { flashNow, setFlash } from '../flash.js';
 import { NotFoundError } from '../errors.js';
 import { readForm } from '../http.js';
 import { secretNotice } from './secret-ui.jsx';
-import { SLUG_MAX_LENGTH, SLUG_SOURCE } from '../slugs.js';
 import {
     MAX_NAME_LENGTH,
+    cleanName,
     createCommunity,
     deleteCommunity,
     getCommunity,
@@ -24,12 +24,8 @@ import {
 
 // The portal has checked the manageCommunities permission of these routes (see index.js).
 
-// The fields of the create form, by the name that createCommunity() gives them in an error.
-// `label` is shown on the form and in the error summary.
-const CREATE_FIELDS = {
-    id: { inputId: 'create-id', label: 'ID' },
-    name: { inputId: 'create-name', label: 'Name' },
-};
+// The name field of the create form. `label` is shown on the form and in the error summary.
+const CREATE_NAME = { inputId: 'create-name', label: 'Name' };
 
 // Input ids in a row include the community id, so that they are unique on the page.
 const renameInputId = (id) => `rename-${id}`;
@@ -37,7 +33,7 @@ const confirmInputId = (id) => `confirm-${id}`;
 
 // The names of the inputs in a row. The rename input has no visible label, so the label is for screen readers.
 const renameLabel = (community) => `New name for ${community.name}`;
-const confirmLabel = (community) => `Type ${community.id} to confirm`;
+const confirmLabel = (community) => `Type ${community.name} to confirm`;
 
 // Returns the community in the path. Throws NotFoundError when there is none.
 async function loadCommunity(c) {
@@ -76,7 +72,7 @@ function communityRow(community, errors, input) {
                 </Form>
                 <Form method="post" action={`/communities/${id}/delete`}>
                     <label>
-                        Type <code>{id}</code> to confirm{' '}
+                        Type <code>{name}</code> to confirm{' '}
                         <input name="confirm" value={input[confirmId] ?? ''} required autocomplete="off" {...fieldAttributes(errors, confirmId)} />
                     </label>{' '}
                     <button type="submit" class="danger">Delete{rowContext(name)}</button>
@@ -95,7 +91,6 @@ async function renderCommunities(c, { notice = null, createErrors = [], rowError
     const list = communities.length > 0
         ? table(['Community', 'Actions'], communities.map((community) => communityRow(community, rowErrors, input)))
         : <p class="muted">No communities yet.</p>;
-    const { id: idField, name: nameField } = CREATE_FIELDS;
     // The create form shows its own errors. The summary of a row form goes at the top of the page.
     return page(c, 'Communities', (
         <>
@@ -107,29 +102,16 @@ async function renderCommunities(c, { notice = null, createErrors = [], rowError
             <Form class="stacked" method="post" action="/communities/create">
                 {errorSummary(createErrors)}
                 <label>
-                    {idField.label}
-                    <input
-                        name="id"
-                        value={input[idField.inputId] ?? ''}
-                        required
-                        maxlength={SLUG_MAX_LENGTH}
-                        pattern={SLUG_SOURCE}
-                        {...fieldAttributes(createErrors, idField.inputId, 'id-hint')}
-                    />
-                </label>
-                {fieldErrorMessage(createErrors, idField.inputId)}
-                <p class="muted" id="id-hint">1 to {SLUG_MAX_LENGTH} characters: a-z, 0-9, and "-".</p>
-                <label>
-                    {nameField.label}
+                    {CREATE_NAME.label}
                     <input
                         name="name"
-                        value={input[nameField.inputId] ?? ''}
+                        value={input[CREATE_NAME.inputId] ?? ''}
                         required
                         maxlength={MAX_NAME_LENGTH}
-                        {...fieldAttributes(createErrors, nameField.inputId)}
+                        {...fieldAttributes(createErrors, CREATE_NAME.inputId)}
                     />
                 </label>
-                {fieldErrorMessage(createErrors, nameField.inputId)}
+                {fieldErrorMessage(createErrors, CREATE_NAME.inputId)}
                 <button type="submit">Create</button>
             </Form>
         </>
@@ -139,19 +121,17 @@ async function renderCommunities(c, { notice = null, createErrors = [], rowError
 // POST /communities/create
 export async function createCommunityAction(c) {
     const form = await readForm(c);
-    const id = form.get('id') ?? '';
     const name = form.get('name') ?? '';
-    const result = await createCommunity(c.env.DB, id, name);
+    const result = await createCommunity(c.env.DB, name);
     if (result.error) {
-        const { inputId, label } = CREATE_FIELDS[result.field];
         return renderCommunities(c, {
-            createErrors: [fieldError(inputId, label, result.error)],
-            input: { [CREATE_FIELDS.id.inputId]: id, [CREATE_FIELDS.name.inputId]: name },
+            createErrors: [fieldError(CREATE_NAME.inputId, CREATE_NAME.label, result.error)],
+            input: { [CREATE_NAME.inputId]: name },
             status: 400,
         });
     }
-    flashNow(c, 'success', `Community "${id}" created.`);
-    return renderCommunities(c, { notice: secretNotice(c, `Community "${id}" created`, result.secret) });
+    flashNow(c, 'success', `Community "${result.name}" created.`);
+    return renderCommunities(c, { notice: secretNotice(c, `Community "${result.name}" created`, result.secret) });
 }
 
 // POST /communities/<id>/rename
@@ -182,9 +162,9 @@ export async function renameCommunityAction(c) {
 export async function deleteCommunityAction(c) {
     const community = await loadCommunity(c);
     const form = await readForm(c);
-    if (form.get('confirm') !== community.id) {
+    if (cleanName(form.get('confirm')) !== community.name) {
         const inputId = confirmInputId(community.id);
-        const message = `To delete "${community.name}", type its ID exactly: ${community.id}`;
+        const message = `To delete "${community.name}", type its name exactly: ${community.name}`;
         return renderCommunities(c, {
             rowErrors: [fieldError(inputId, confirmLabel(community), message)],
             input: { [inputId]: form.get('confirm') ?? '' },
@@ -192,6 +172,6 @@ export async function deleteCommunityAction(c) {
         });
     }
     await deleteCommunity(c.env.DB, community.id);
-    setFlash(c, 'success', `Community "${community.id}" deleted.`);
+    setFlash(c, 'success', `Community "${community.name}" deleted.`);
     return c.redirect('/communities', 303);
 }
