@@ -141,16 +141,22 @@ Dashboard only. Open your domain -> Security -> Security rules.
    ```
    (http.host eq "bot.example.com" and not (len(http.request.uri.path) eq 69 and ends_with(http.request.uri.path, "/run")))
    ```
+   What it does: it blocks every request to the bot hostname whose path does not have the shape of a bot URL. Scanners and guessed paths stop at Cloudflare. It checks only the length and the ending, not whether the secret is real. The Worker checks that.
+
    Action: Block. Community secrets are 64 characters, so a valid path is `/`, 64 characters, and `/run`: 69 characters. This rule never needs updating when you add communities.
 2. Optional: another custom rule, "Block non-Nightbot". Expression (change the hostname):
    ```
    (http.host eq "bot.example.com" and not any(lower(http.request.headers.names[*])[*] == "nightbot-channel"))
    ```
+   What it does: it blocks requests to the bot hostname that have no `Nightbot-Channel` header. Nightbot sends that header with every `$(urlfetch)`, so browsers and most bots are blocked.
+
    Action: Block. This only filters noise. Anyone can fake that header.
 3. Create rule -> Rate limiting rules (the Free plan allows one). On the Free plan, a rate limiting rule can only use the path and verified bot fields. It cannot match a hostname, so it covers the whole zone. That is fine here, because you only use the two hostnames. Use this expression:
    ```
    (starts_with(http.request.uri.path, "/"))
    ```
+   What it does: it blocks an IP address for a short time after it sends too many requests. Requests to both hostnames count together. This slows down anyone who tries many secrets or floods the portal.
+
    For example, use 30 requests per 10 seconds, and Block for 10 seconds. All chat calls come from Nightbot's servers, so every community shares one per-IP limit. Keep it generous.
 
 Blocked requests do not reach the Worker, so they do not count towards the free request limit. Security Events in the dashboard show the full path of blocked requests, including any secret in it, to anyone with access to your Cloudflare account.
