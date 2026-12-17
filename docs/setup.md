@@ -94,19 +94,19 @@ If Discord names never refresh, look for a `Name refresh stopped` log line with 
 
 In the dashboard, open the Worker -> Settings -> Domains & Routes. Check that both custom domains are attached, and that `workers.dev` and preview URLs are disabled. `wrangler.jsonc` sets all of this when you deploy.
 
-### i. Make yourself the first owner
+### i. Make yourself the first system owner
 
-Sign-in is by invite only (see [People and roles](people-and-roles.md)), so the first owner needs a way in. `OWNER_IDS` is that way. It is only read while nobody is an owner.
+Sign-in is by invite only (see [People and roles](people-and-roles.md)), so the first system owner needs a way in. `OWNER_IDS` is that way. It is only read while nobody is a system owner.
 
 1. Find your user ID for the login you want to use:
    - Discord: in Discord, open Settings -> Advanced and turn on Developer Mode. Then right-click your name and choose Copy User ID.
    - Twitch: Twitch has no page for this. Use the Twitch CLI (`twitch api get users -q login=YOURNAME`), or a user ID lookup site that you trust. Use the `id` value, not your login name.
 2. In `wrangler.jsonc`, set `OWNER_IDS` to `"twitch:12345"` or `"discord:67890"`. For more than one, separate them with commas: `"twitch:12345,discord:67890"`. This is a variable, not a secret.
 3. Commit, push, and deploy again.
-4. Open `https://admin.YOURDOMAIN` and sign in with that login. You are now an owner.
-5. **After your first sign-in, set `OWNER_IDS` to an empty string in `wrangler.jsonc` and deploy again.** `OWNER_IDS` is ignored once any owner exists, but the portal shows owners a banner until you clear it.
+4. Open `https://admin.YOURDOMAIN` and sign in with that login. You are now a system owner.
+5. **After your first sign-in, set `OWNER_IDS` to an empty string in `wrangler.jsonc` and deploy again.** `OWNER_IDS` is ignored once any system owner exists, but the portal shows system owners a banner until you clear it.
 
-To add more owners, use Owners -> Invite an owner in the portal.
+To add more system owners, use System owners -> Invite a system owner in the portal.
 
 ### j. Add a community
 

@@ -49,7 +49,7 @@ test('the page lists members of this community only, with names escaped and the 
     expect(body).toContain('Ada');
     expect(body).toContain('Edie &lt;b&gt;');
     expect(body).not.toContain('Elsewhere');
-    expect(body).toContain('Owners can also use every community.');
+    expect(body).toContain('System owners can also use every community.');
     expect(body).toContain('does not cancel an invite link');
 });
 
@@ -59,10 +59,10 @@ test('an owner who also has a role here is tagged, with a note and a hidden warn
     await signIn(env, { name: 'Edie', roles: { a: 'editor' } });
     const { body } = await get(env, '/c/a/people', { cookie: owner.cookie });
     const row = (name) => body.split('<tr>').slice(1).find((part) => part.includes(`>${name}</span></button>`));
-    expect(row('Boss')).toContain('<span class="tag">Owner</span>');
-    expect(row('Boss')).toContain('This user is an owner of the service, so they can still edit every community without this role.');
+    expect(row('Boss')).toContain('<span class="tag">System owner</span>');
+    expect(row('Boss')).toContain('This user is a system owner, so they can still edit every community without this role.');
     expect(row('Boss')).toContain('Remove<span class="visually-hidden"> Boss</span>');
-    expect(row('Edie')).not.toContain('Owner');
+    expect(row('Edie')).not.toContain('System owner');
 });
 
 test('the invite form offers the roles that the person may invite', async () => {

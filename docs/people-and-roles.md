@@ -2,8 +2,8 @@
 
 Open a community in the portal, then People.
 
-- Owner: can do everything. Owners create, rename, and delete communities, invite and remove owners, see and delete users, and edit every community. There is always at least one owner.
-- Admin: can edit their community, turn its features on or off, rotate its secret, and invite and remove editors in it. Admins cannot touch other admins or owners.
+- System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, and edit every community. There is always at least one system owner.
+- Admin: can edit their community, turn its features on or off, rotate its secret, and invite and remove editors in it. Admins cannot touch other admins or system owners.
 - Editor: can edit their community only.
 
 A person has one role in a community. An admin can do everything an editor can.
@@ -18,11 +18,11 @@ You can revoke a pending invite from the same page. If someone accepts an invite
 
 Invite links stay valid after you remove the person who holds one. Revoke any invite that they still have.
 
-Whoever creates a community or rotates its secret sees the secret once. After you remove an owner or an admin, rotate the secrets they could have seen.
+Whoever creates a community or rotates its secret sees the secret once. After you remove a system owner or an admin, rotate the secrets they could have seen.
 
-An owner who also has a role in a community shows on the People page with an "Owner" tag. Removing their role does not remove their access, because owners can use every community.
+A system owner who also has a role in a community shows on the People page with a "System owner" tag. Removing their role does not remove their access, because system owners can use every community.
 
-Sign-in is by invite only. The first time, a person needs an invite link. After that, they sign in with the same login. The very first owner is the exception ([setup step i](setup.md#i-make-yourself-the-first-owner)). Someone who signs in with a login that is not linked to a user, and has no valid invite, is refused. No user is made.
+Sign-in is by invite only. The first time, a person needs an invite link. After that, they sign in with the same login. The very first system owner is the exception ([setup step i](setup.md#i-make-yourself-the-first-system-owner)). Someone who signs in with a login that is not linked to a user, and has no valid invite, is refused. No user is made.
 
 The portal shows one chip for each distinct name a person has. The mark on a chip is "T" for a Twitch name and "D" for a Discord name. A chip shows "TD" when the Twitch and Discord names are the same. Hover over, tab to, or tap a chip to see the provider and the provider ID.
 
@@ -35,22 +35,22 @@ Everyone who is signed in has an Account page (the link is in the header). It li
 
 So a person who has an account through Twitch can add their Discord login, and then sign in with either one. If a person with an account signs in with a new, unlinked login, they are refused. They need to sign in with the old login and add the new one from the Account page.
 
-## Users page (owners only)
+## Users page (system owners only)
 
-Owners have a Users page. It lists every user with their names, owner flag, and community roles. An owner can delete a user, after a confirm step. Deleting a user also deletes their logins, their sessions, and their unused invites (see [Who gets deleted automatically](#who-gets-deleted-automatically)). You cannot delete yourself, or the last owner.
+System owners have a Users page. It lists every user with their names, whether they are a system owner, and their community roles. A system owner can delete a user, after a confirm step. Deleting a user also deletes their logins, their sessions, and their unused invites (see [Who gets deleted automatically](#who-gets-deleted-automatically)). You cannot delete yourself, or the last system owner.
 
 ## Who gets deleted automatically
 
-A user is deleted when they have no owner flag and no community role. This happens when:
+A user is deleted when they are not a system owner and have no community role. This happens when:
 
-- an admin or owner removes their last role from a community,
-- an owner removes the owner flag of someone who has no community roles, or
+- an admin or system owner removes their last role from a community,
+- a system owner removes the system owner role of someone who has no community roles, or
 - a community is deleted and it was their only role.
 
-Removing an owner keeps any community roles that person has.
+Removing a system owner keeps any community roles that person has.
 
 Unused invites are deleted in these cases:
 
 - When someone loses a role in a community, the unused invites they made for that community are deleted.
-- When someone loses the owner flag, all the unused invites they made are deleted.
+- When someone stops being a system owner, all the unused invites they made are deleted.
 - When a user is deleted, the unused invites they made are deleted with them.

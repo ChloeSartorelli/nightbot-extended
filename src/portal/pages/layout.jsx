@@ -82,7 +82,7 @@ function userBar(c) {
             {isOwner ? (
                 <>
                     {navLink(c, '/communities', 'Communities')}{' '}
-                    {navLink(c, '/owners', 'Owners')}{' '}
+                    {navLink(c, '/owners', 'System owners')}{' '}
                     {navLink(c, '/users', 'Users')}
                 </>
             ) : null}
@@ -201,6 +201,9 @@ export function fieldAttributes(errors, inputId, hintId = null) {
 }
 
 export function roleLabel(role) {
+    if (role === 'owner') {
+        return 'System owner';
+    }
     return role.charAt(0).toUpperCase() + role.slice(1);
 }
 

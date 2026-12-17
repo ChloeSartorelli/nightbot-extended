@@ -13,7 +13,7 @@ test('members see the community name', async () => {
 });
 
 const QUOTES_LINK = 'href="/c/main/quotes"';
-const READ_ONLY_NOTE = 'Only admins and owners can turn features on or off.';
+const READ_ONLY_NOTE = 'Only admins and system owners can turn features on or off.';
 
 // The one <input> tag of the quotes checkbox.
 function quotesInput(body) {

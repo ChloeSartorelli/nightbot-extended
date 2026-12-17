@@ -31,8 +31,8 @@ export async function showUsers(c) {
     return page(c, 'Users', (
         <>
             <h1>Users</h1>
-            <p>Everyone who can sign in. A user with no owner flag and no community role is deleted automatically.</p>
-            {table(['Name', 'Owner', 'Communities', ACTIONS_HEADER], rows)}
+            <p>Everyone who can sign in. A user who is not a system owner and has no community role is deleted automatically.</p>
+            {table(['Name', 'System owner', 'Communities', ACTIONS_HEADER], rows)}
         </>
     ));
 }
@@ -60,7 +60,7 @@ export async function showDeleteUser(c) {
             <h1>Delete this user?</h1>
             <p>{personNames(user.logins)}</p>
             <p>This deletes the user, their logins, their sessions, and the invites they made that are not used yet. It cannot be undone.</p>
-            <p class="muted">{REVOKE_NOTE} on the community's People page or on the Owners page.</p>
+            <p class="muted">{REVOKE_NOTE} on the community's People page or on the System owners page.</p>
             <Form method="post" action={`/users/${user.userId}/delete`}>
                 <div class="buttons"><button type="submit" class="danger">Delete</button> <a href="/users">Cancel</a></div>
             </Form>
@@ -72,7 +72,7 @@ export async function showDeleteUser(c) {
 export async function deleteUserAction(c) {
     const user = await loadDeletableUser(c);
     if (!(await deleteUser(c.env.DB, user.userId))) {
-        return redirectWithError(c, '/users', 'That user does not exist, or is the last owner. There must always be one owner.');
+        return redirectWithError(c, '/users', 'That user does not exist, or is the last system owner. There must always be one system owner.');
     }
     setFlash(c, 'success', 'User deleted.');
     return c.redirect('/users', 303);

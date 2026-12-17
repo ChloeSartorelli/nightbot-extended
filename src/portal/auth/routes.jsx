@@ -192,7 +192,7 @@ function inviteRequiredPage(c) {
         <>
             <h1>You need an invite</h1>
             <p>Sign-in is by invite only, and this login is not linked to an account.</p>
-            <p>Ask an owner or an admin for an invite link, and open it to sign in.</p>
+            <p>Ask a system owner or an admin for an invite link, and open it to sign in.</p>
             <p>If you already have an account, sign in with the login you used before. Then add this login from your account page.</p>
             <p><a href="/">Go home</a></p>
         </>

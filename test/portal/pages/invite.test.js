@@ -28,7 +28,7 @@ test('the invite text uses the right article, and an owner invite is described a
     const admin = await insertInvite(env.DB, { role: 'admin', communityId: 'a', createdBy: owner.user.id });
     const ownerInvite = await insertInvite(env.DB, { role: 'owner', communityId: null, createdBy: owner.user.id });
     expect((await get(env, `/invite/${admin.token}`)).body).toContain('as <strong>an admin</strong>.');
-    expect((await get(env, `/invite/${ownerInvite.token}`)).body).toContain('You can become an owner of this service.');
+    expect((await get(env, `/invite/${ownerInvite.token}`)).body).toContain('You can become a system owner of this service.');
 });
 
 test('a signed-in visitor sees an Accept button, and viewing does not use the invite', async () => {

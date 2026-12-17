@@ -67,7 +67,7 @@ test('the last owner cannot be removed, even by themselves', async () => {
     const env = makePortalEnv();
     const only = await signIn(env, { owner: true });
     const posted = await post(env, '/owners/remove', { cookie: only.cookie, form: { user_id: String(only.user.id) } });
-    await expectErrorRedirect(env, only.cookie, posted, '/owners', 'That person is not an owner, or is the last owner. There must always be one owner.');
+    await expectErrorRedirect(env, only.cookie, posted, '/owners', 'That person is not a system owner, or is the last one. There must always be one system owner.');
     expect((await loadAccess(env.DB, only.user.id)).isOwner).toBe(true);
 });
 
@@ -77,7 +77,7 @@ test('removing someone who is not an owner is an error', async () => {
     const other = await signIn(env, {});
     for (const user_id of [String(other.user.id), 'abc', '']) {
         const posted = await post(env, '/owners/remove', { cookie: owner.cookie, form: { user_id } });
-        await expectErrorRedirect(env, owner.cookie, posted, '/owners', 'That person is not an owner, or is the last owner. There must always be one owner.');
+        await expectErrorRedirect(env, owner.cookie, posted, '/owners', 'That person is not a system owner, or is the last one. There must always be one system owner.');
     }
     expect(await count(env, 'users', 'is_owner = 1')).toBe(1);
 });
@@ -97,6 +97,6 @@ test('removing an owner and revoking an invite show a message on the owners page
     const revoked = await followRedirect(env, owner.cookie, await post(env, '/owners/revoke', { cookie: owner.cookie, form: { invite: hash } }));
     expect(revoked.body).toContain(flashHtml('success', 'Invite revoked.'));
     const removed = await followRedirect(env, owner.cookie, await post(env, '/owners/remove', { cookie: owner.cookie, form: { user_id: String(other.user.id) } }));
-    expect(removed.body).toContain(flashHtml('success', 'Owner removed.'));
+    expect(removed.body).toContain(flashHtml('success', 'System owner removed.'));
     expect((await get(env, '/owners', { cookie: owner.cookie })).body).not.toContain('class="flash');
 });

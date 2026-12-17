@@ -15,7 +15,7 @@ export async function showPeople(c) {
     return renderPeople(c, c.get('community'));
 }
 
-const OWNER_NOTE = 'This user is an owner of the service, so they can still edit every community without this role.';
+const OWNER_NOTE = 'This user is a system owner, so they can still edit every community without this role.';
 
 function removeForm(communityId, member) {
     return (
@@ -29,7 +29,7 @@ function removeForm(communityId, member) {
 // An owner who also has a role here keeps access without it. Say so in the row.
 function ownerTag(member) {
     return member.isOwner
-        ? <>{' '}<span class="tag">Owner</span><br /><span class="muted">{OWNER_NOTE}</span></>
+        ? <>{' '}<span class="tag">System owner</span><br /><span class="muted">{OWNER_NOTE}</span></>
         : null;
 }
 
@@ -78,7 +78,7 @@ async function renderPeople(c, community, notice = null) {
             <h1>People in {community.name}</h1>
             <p><a href={`/c/${communityId}`}>Back to {community.name}</a></p>
             {notice}
-            <p class="muted">Owners can also use every community.</p>
+            <p class="muted">System owners can also use every community.</p>
             {memberTable(c, communityId, members)}
             <p class="muted">{REVOKE_NOTE}.</p>
             {inviteForm(communityId, inviteRoles)}

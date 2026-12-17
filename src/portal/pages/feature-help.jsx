@@ -45,7 +45,7 @@ async function offBanner(c, feature) {
     }
     return (
         <p class="banner">
-            {feature.label} is off for this community. An admin or owner can turn it on from the{' '}
+            {feature.label} is off for this community. An admin or system owner can turn it on from the{' '}
             <a href={`/c/${community.id}`}>community page</a>.
         </p>
     );
@@ -87,7 +87,7 @@ export async function showFeatureSetup(c) {
             <p>
                 The base commands <code>!botapi</code> (userlevel <code>everyone</code>) and{' '}
                 <code>!botapi-mod</code> (userlevel <code>moderator</code>) must already exist in Nightbot.
-                An owner adds them once when the community is created.
+                A system owner adds them once when the community is created.
             </p>
             <p>
                 Add these commands in each Nightbot command list that should use this feature.

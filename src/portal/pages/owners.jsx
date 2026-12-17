@@ -31,14 +31,14 @@ async function renderOwners(c, notice = null) {
             </td>
         </tr>
     ));
-    return page(c, 'Owners', (
+    return page(c, 'System owners', (
         <>
-            <h1>Owners</h1>
+            <h1>System owners</h1>
             {notice}
-            <p>Owners can do everything, in every community. There must always be at least one.</p>
+            <p>System owners can do everything, in every community. There must always be at least one.</p>
             {table(['Name', ACTIONS_HEADER], rows)}
             <p class="muted">{REVOKE_NOTE}.</p>
-            <h2>Invite an owner</h2>
+            <h2>Invite a system owner</h2>
             <Form class="stacked" method="post" action="/owners/invite"><button type="submit">Create invite link</button></Form>
             <h2>Pending invites</h2>
             {pendingInvitesTable(invites, '/owners/revoke', () => true)}
@@ -58,9 +58,9 @@ export async function removeOwnerAction(c) {
     const form = await readForm(c);
     const userId = parseUserId(form.get('user_id'));
     if (userId === null || !(await removeOwner(c.env.DB, userId))) {
-        return redirectWithError(c, '/owners', 'That person is not an owner, or is the last owner. There must always be one owner.');
+        return redirectWithError(c, '/owners', 'That person is not a system owner, or is the last one. There must always be one system owner.');
     }
-    setFlash(c, 'success', 'Owner removed.');
+    setFlash(c, 'success', 'System owner removed.');
     return c.redirect('/owners', 303);
 }
 

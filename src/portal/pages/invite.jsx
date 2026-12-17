@@ -20,7 +20,7 @@ function problemPage(c, problem) {
 // The sentence that says what the invite gives.
 function describe(invite) {
     if (invite.role === 'owner') {
-        return 'You can become an owner of this service.';
+        return 'You can become a system owner of this service.';
     }
     return <>You can join <strong>{invite.communityName}</strong> as <strong>{ROLE_PHRASES[invite.role]}</strong>.</>;
 }

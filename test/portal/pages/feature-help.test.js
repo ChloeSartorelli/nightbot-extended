@@ -194,7 +194,7 @@ test('both pages show a banner with a link to the community page when the featur
     const { env, cookie } = await setUp();
     for (const path of ['/c/main/features/demo/setup', '/c/main/features/demo/usage', '/c/main/features/empty/setup', '/c/main/features/empty/usage']) {
         const { body } = await setup(env, cookie, path);
-        expect(body, path).toMatch(/<p class="banner">[^]*is off for this community\. An admin or owner can turn it on from the[^]*<a href="\/c\/main">community page<\/a>\./);
+        expect(body, path).toMatch(/<p class="banner">[^]*is off for this community\. An admin or system owner can turn it on from the[^]*<a href="\/c\/main">community page<\/a>\./);
         // The banner comes directly after the heading.
         expect(body.indexOf('<p class="banner">'), path).toBeGreaterThan(body.indexOf('</h1>'));
         expect(body.slice(body.indexOf('</h1>'), body.indexOf('<p class="banner">')), path).toBe('</h1>');

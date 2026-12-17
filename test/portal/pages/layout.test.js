@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
 import { flashNow, setFlash } from '../../../src/portal/flash.js';
-import { Form, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
+import { Form, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, roleLabel, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
 import { flashHtml, get, htmxConfigFrom, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
 
@@ -207,4 +207,10 @@ test('every form in the portal is a Form, so that its button is disabled while t
         const expected = path === '/src/portal/pages/layout.jsx' ? 1 : 0;
         expect(source.match(/<form\b/g)?.length ?? 0, path).toBe(expected);
     }
+});
+
+test('roleLabel shows the owner role as "System owner", and other roles with a capital letter', () => {
+    expect(roleLabel('owner')).toBe('System owner');
+    expect(roleLabel('admin')).toBe('Admin');
+    expect(roleLabel('editor')).toBe('Editor');
 });

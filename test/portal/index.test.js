@@ -194,7 +194,7 @@ test('the navigation marks the current page', async () => {
     const env = makePortalEnv();
     const { cookie } = await signIn(env, { owner: true });
     const { body } = await get(env, '/owners', { cookie });
-    expect(body).toContain('<a href="/owners" aria-current="page">Owners</a>');
+    expect(body).toContain('<a href="/owners" aria-current="page">System owners</a>');
     expect(body).toContain('<a href="/users">Users</a>');
     expect(body.match(/aria-current/g)).toHaveLength(1);
 });

@@ -63,7 +63,7 @@ async function renderCommunity(c, { notice = null, errors = [], status = 200 } =
     const list = <ul class="plain features">{items}</ul>;
     const featureSection = canManage
         ? <Form method="post" action={`/c/${community.id}/features`}>{list}<button type="submit">Save</button></Form>
-        : <>{list}<p class="muted">Only admins and owners can turn features on or off.</p></>;
+        : <>{list}<p class="muted">Only admins and system owners can turn features on or off.</p></>;
 
     const people = can(c.get('access'), 'viewPeople', { communityId: community.id })
         ? <p><a href={`/c/${community.id}/people`}>People</a></p>

@@ -31,7 +31,7 @@ test('the users page shows every user with names, owner flag, and roles, and no 
     expect(body).toContain('Amy &lt;b&gt;');
     expect(body).toContain('Boss D');
     expect(body).toContain('Name of a: Admin');
-    expect(body).toContain('A user with no owner flag and no community role is deleted automatically.');
+    expect(body).toContain('A user who is not a system owner and has no community role is deleted automatically.');
     expect(body).toContain(`/users/${amy.user.id}/delete`);
     expect(body).toContain('Delete<span class="visually-hidden"> Amy &lt;b&gt;</span>');
     expect(body).not.toContain(`/users/${owner.user.id}/delete`);
