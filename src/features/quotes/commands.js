@@ -1,5 +1,6 @@
 // Chat commands for quotes. These are thin wrappers over store.js.
 import { parsePositiveInt } from '../../params.js';
+import { InvalidUsageError } from '../errors.js';
 import { addQuote, deleteQuote, getQuote, getRandomQuote, normaliseSearch, updateQuoteText } from './store.js';
 
 // Display names come from Nightbot. Keep only the first 100 code points.
@@ -56,7 +57,6 @@ const addquote = {
     description: 'Adds a quote. The bot replies with the number of the new quote.',
     examples: [
         { input: '!addquote Kia ora everyone', reply: 'Added quote #13.' },
-        { input: '!addquote', reply: 'Usage: !addquote <quote>' },
     ],
     async run({ db, community, params, user }) {
         // The name comes from the Nightbot header, never from a query param.
@@ -64,7 +64,10 @@ const addquote = {
         const addedBy = name === null ? null : Array.from(name).slice(0, MAX_AUTHOR_LENGTH).join('');
         const result = await addQuote(db, community.id, params.get('text'), addedBy);
         if (!result.ok) {
-            return result.code === 'empty' ? 'Usage: !addquote <quote>' : result.error;
+            if (result.code === 'empty') {
+                throw new InvalidUsageError();
+            }
+            return result.error;
         }
         return `Added quote #${result.num}.`;
     },
@@ -79,14 +82,13 @@ const editquote = {
     examples: [
         { input: '!editquote 13 Kia ora koutou', reply: 'Edited quote #13.' },
         { input: '!editquote 99 Hello', reply: 'Quote #99 not found.' },
-        { input: '!editquote 13', reply: 'Usage: !editquote <number> <new quote>' },
     ],
     async run({ db, community, params }) {
         // The first word is the number. The rest is the new text.
         const match = /^(\S+)\s+(\S[\s\S]*)$/.exec((params.get('text') ?? '').trim());
         const num = match ? parsePositiveInt(match[1]) : null;
         if (num === null) {
-            return 'Usage: !editquote <number> <new quote>';
+            throw new InvalidUsageError();
         }
         const result = await updateQuoteText(db, community.id, num, match[2]);
         if (!result.ok) {
@@ -109,7 +111,7 @@ const delquote = {
     async run({ db, community, params }) {
         const num = parsePositiveInt((params.get('id') ?? '').trim());
         if (num === null) {
-            return 'Usage: !delquote <number>';
+            throw new InvalidUsageError();
         }
         const deleted = await deleteQuote(db, community.id, num);
         return deleted ? `Deleted quote #${num}.` : `Quote #${num} not found.`;

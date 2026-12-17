@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { createBot } from '../src/bot.js';
 import { actions as defaultActions } from '../src/features/index.js';
+import { InvalidUsageError } from '../src/features/errors.js';
 import { FEATURE_OFF_MESSAGE } from '../src/features/settings.js';
 import { SECRET, OTHER_SECRET, createCommunity, enableFeature } from './helpers/communities.js';
 
@@ -209,6 +210,26 @@ test('modOnly actions deny other levels and a missing header', async () => {
     expect(body).toBe(denied);
 });
 
+test('a command for everyone that throws InvalidUsageError gets its usage line', async () => {
+    silenceConsole();
+    const actions = stubActions({
+        test: { ...stub(async () => { throw new InvalidUsageError(); }), usage: '!test <thing>' },
+    });
+    expect((await call(makeRequest('action=test'), { actions })).body).toBe('Usage: !test <thing>');
+});
+
+test('the moderator check runs before the usage reply', async () => {
+    silenceConsole();
+    const actions = stubActions({
+        secret: { ...stub(async () => { throw new InvalidUsageError(); }, { modOnly: true }), usage: '!secret <thing>' },
+    });
+    // An everyone caller is denied. A moderator gets the usage line.
+    const denied = await call(makeRequest('action=secret', { user: userHeader('everyone') }), { actions });
+    expect(denied.body).toBe('Only moderators can use that command.');
+    const allowed = await call(makeRequest('action=secret', { user: userHeader('moderator') }), { actions });
+    expect(allowed.body).toBe('Usage: !secret <thing>');
+});
+
 test('the user level cannot be set from the query string', async () => {
     silenceConsole();
     const { body } = await call(makeRequest('action=secret&userLevel=owner', { user: userHeader('everyone') }));
@@ -381,6 +402,14 @@ test('the real registry replies that the feature is off when quotes is not enabl
     const response = await createBot(defaultActions).fetch(request, env);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(FEATURE_OFF_MESSAGE);
+});
+
+test('a real command with invalid input replies with its usage line', async () => {
+    silenceConsole();
+    const env = await makeEnv();
+    const request = makeRequest('action=delquote&id=abc', { path: `/${SECRET}/run`, user: userHeader('moderator') });
+    const response = await createBot(defaultActions).fetch(request, env);
+    expect(await response.text()).toBe('Usage: !delquote <number>');
 });
 
 describe('with the real registry, an everyone caller', () => {

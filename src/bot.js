@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { methodNotAllowed } from 'hono/method-not-allowed';
 import { parseNightbotHeader } from './nightbot.js';
 import { SECRET_LENGTH, sha256Hex } from './crypto.js';
+import { InvalidUsageError } from './features/errors.js';
 import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from './features/settings.js';
 
 // Nightbot rejects bodies of 400 characters or more. 380 leaves a margin.
@@ -70,7 +71,15 @@ export function createBot(actions) {
             return replyText(c, 'Only moderators can use that command.');
         }
 
-        const text = await action.run({ db: c.env.DB, community, params, user });
+        let text;
+        try {
+            text = await action.run({ db: c.env.DB, community, params, user });
+        } catch (error) {
+            if (!(error instanceof InvalidUsageError)) {
+                throw error;
+            }
+            text = `Usage: ${action.usage}`;
+        }
         if (typeof text !== 'string') {
             throw new Error(`Action "${actionName}" must return a string.`);
         }

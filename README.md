@@ -355,7 +355,7 @@ A feature module is the default export of its folder's `index.js`. Its fields:
     - `params`: the `URLSearchParams` of the query.
     - `user`: the parsed `Nightbot-User` header, or `null`.
 
-    `src/bot.js` caps the reply length and stops Discord mentions from pinging.
+    `run` throws `InvalidUsageError` (from `src/features/errors.js`) for missing or badly formed input. Then `src/bot.js` replies with `Usage:` and the command's `usage` line. It also caps the reply length and stops Discord mentions from pinging.
   - The portal builds the feature's Setup and Usage pages from these fields, so each command needs them too:
     - `query`: optional. The part of the Nightbot message after `action=<name>&`, such as `'id=$(querystring)'`. Leave it out when the command takes no input.
     - `usage`: required. The usage line, such as `'!quote [number or text]'`.

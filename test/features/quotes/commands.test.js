@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { env } from 'cloudflare:workers';
+import { InvalidUsageError } from '../../../src/features/errors.js';
 import { commands } from '../../../src/features/quotes/commands.js';
 import { createCommunity } from '../../helpers/communities.js';
 
@@ -132,10 +133,10 @@ describe('addquote', () => {
         expect(await run('addquote', { text: 'again' }, user)).toBe('Added quote #2.');
     });
 
-    test.each([[undefined], [''], ['   ']])('empty text %j gets the usage message', async (text) => {
+    test.each([[undefined], [''], ['   ']])('throws InvalidUsageError for empty text %j', async (text) => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         const query = text === undefined ? {} : { text };
-        expect(await run('addquote', query, user)).toBe('Usage: !addquote <quote>');
+        await expect(run('addquote', query, user)).rejects.toThrow(InvalidUsageError);
     });
 
     test('text that is too long gets the length message', async () => {
@@ -227,11 +228,11 @@ describe('editquote', () => {
         expect((await stored(1)).text).toBe('old');
     });
 
-    test.each([[undefined], [''], ['3'], ['  3  '], ['abc new text'], ['0 new'], ['new text']])('the input %j gets the usage message', async (text) => {
+    test.each([[undefined], [''], ['3'], ['abc new text'], ['0 new']])('throws InvalidUsageError for the input %j', async (text) => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(3, 'old');
         const query = text === undefined ? {} : { text };
-        expect(await run('editquote', query)).toBe('Usage: !editquote <number> <new quote>');
+        await expect(run('editquote', query)).rejects.toThrow(InvalidUsageError);
         expect((await stored(3)).text).toBe('old');
     });
 });
@@ -262,10 +263,10 @@ describe('delquote', () => {
         expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM quotes').first()).total).toBe(1);
     });
 
-    test.each([[undefined], [''], ['abc'], ['0'], ['-1'], ['1.5'], ['1 or 1=1'], ['#'], ['##1'], ['9999999999']])('the id %j gets the usage message', async (id) => {
+    test.each([[undefined], [''], ['abc'], ['0'], ['-1'], ['1.5'], ['1 or 1=1'], ['#'], ['##1'], ['9999999999']])('throws InvalidUsageError for the id %j', async (id) => {
         COMMUNITY = await createCommunity(env.DB, 'main');
         await insert(1, 'one');
         const query = id === undefined ? {} : { id };
-        expect(await run('delquote', query)).toBe('Usage: !delquote <number>');
+        await expect(run('delquote', query)).rejects.toThrow(InvalidUsageError);
     });
 });

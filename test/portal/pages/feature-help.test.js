@@ -4,6 +4,9 @@ import { createCommunity, enableFeature } from '../../helpers/communities.js';
 
 const run = async () => 'ok';
 
+// The usage page's sentence about wrong input, as the page escapes it.
+const WRONG_INPUT_TEXT = 'If a command needs input and the input is missing or badly formed, the bot replies with the command&#39;s usage line.';
+
 // A feature with one command for everyone, one for moderators, and one with no query.
 // The text has HTML characters, to check escaping.
 const demo = {
@@ -28,7 +31,13 @@ const demo = {
     },
 };
 const empty = { id: 'empty', label: 'Empty', commands: {} };
-const features = { demo, empty };
+// A feature whose commands take no input.
+const quiet = {
+    id: 'quiet',
+    label: 'Quiet',
+    commands: { ping: { modOnly: false, run, usage: '!ping', description: 'Replies.', examples: [] } },
+};
+const features = { demo, empty, quiet };
 
 async function setUp(roles = { main: 'editor' }) {
     const env = makePortalEnv();
@@ -77,7 +86,7 @@ test('the setup page says that the base commands must exist, and does not show a
     expect(body).not.toContain('urlfetch');
 });
 
-test('the usage page shows the usage line, who can use it, the description, and the examples', async () => {
+test('the usage page shows the usage line, who can use it, the description, the examples, and the reply to wrong input', async () => {
     const { env, cookie } = await setUp();
     const { response, body } = await get(env, '/c/main/features/demo/usage', { cookie, features });
     expect(response.status).toBe(200);
@@ -88,6 +97,7 @@ test('the usage page shows the usage line, who can use it, the description, and 
     expect(body).toContain('Wipes everything.');
     expect(body).toContain('<td><code>!hello Aroha</code></td>');
     expect(body).toContain('<td>Hello &lt;Aroha&gt;!</td>');
+    expect(body).toContain(WRONG_INPUT_TEXT);
 });
 
 test('the real quotes feature has setup and usage pages', async () => {
@@ -157,6 +167,14 @@ test('a feature with no commands says so on both pages', async () => {
         const { response, body } = await setup(env, cookie, `/c/main/features/empty/${page}`);
         expect(response.status).toBe(200);
         expect(body).toContain('This feature has no chat commands.');
+    }
+});
+
+test('the usage page leaves out the wrong-input sentence when no command takes input', async () => {
+    const { env, cookie } = await setUp();
+    for (const id of ['empty', 'quiet']) {
+        const { body } = await setup(env, cookie, `/c/main/features/${id}/usage`);
+        expect(body, id).not.toContain(WRONG_INPUT_TEXT);
     }
 });
 

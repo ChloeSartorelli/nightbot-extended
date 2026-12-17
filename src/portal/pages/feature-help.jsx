@@ -10,6 +10,7 @@ const EVERYONE = { value: 'everyone', description: 'Normal User', alias: '!botap
 const MODERATOR = { value: 'moderator', description: 'Channel Moderator', alias: '!botapi-mod' };
 
 const NO_COMMANDS = <p>This feature has no chat commands.</p>;
+const WRONG_INPUT = <p>If a command needs input and the input is missing or badly formed, the bot replies with the command's usage line.</p>;
 
 // The Nightbot settings of one command.
 function nightbotSettings(name, command) {
@@ -115,6 +116,7 @@ export async function showFeatureUsage(c) {
         return notFoundPage(c);
     }
     const banner = await offBanner(c, feature);
+    const takesInput = commandList(feature).some(([, command]) => command.query);
     const sections = commandList(feature).map(([, command]) => {
         const exampleRows = command.examples.map((example) => (
             <tr>
@@ -135,7 +137,9 @@ export async function showFeatureUsage(c) {
         <>
             <h1>Use {feature.label}</h1>
             {banner}
-            {sections.length > 0 ? sections : NO_COMMANDS}
+            {sections.length > 0
+                ? <>{takesInput ? WRONG_INPUT : null}{sections}</>
+                : NO_COMMANDS}
         </>
     ));
 }
