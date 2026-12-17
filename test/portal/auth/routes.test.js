@@ -393,6 +393,13 @@ async function beginLink(env, provider, sessionCookie) {
     return { response, oauthCookie, state: location ? new URL(location).searchParams.get('state') : null };
 }
 
+test('starting a link with an unknown provider is a 404', async () => {
+    const env = makePortalEnv();
+    const { cookie } = await signIn(env, {});
+    const { response } = await get(env, '/account/link/github', { cookie });
+    expect(response.status).toBe(404);
+});
+
 test('starting a link needs a signed-in user', async () => {
     const env = makePortalEnv();
     const { response } = await get(env, '/account/link/twitch');
@@ -604,6 +611,53 @@ test('an unusable user-info answer fails the login', async () => {
     errorCalls();
     const { cookie, state } = await begin(env, 'discord');
     await assertSignInFailed(await callback(env, 'discord', { state, cookie }), env);
+});
+
+test('a provider server error on the token request fails the login', async () => {
+    const env = makePortalEnv();
+    mockProviders({ discord: { token: { status: 500, json: { message: 'oops' } } } });
+    const errors = errorCalls();
+    const { cookie, state } = await begin(env, 'discord');
+    await assertSignInFailed(await callback(env, 'discord', { state, cookie, code: 'discord-test-code' }), env);
+    const failed = errors.mock.calls.filter(([first]) => first === 'Login failed');
+    expect(failed.length).toBe(1);
+    expect(failed[0][1].provider).toBe('discord');
+    expect(typeof failed[0][1].cause.message).toBe('string');
+    const logged = JSON.stringify(errors.mock.calls);
+    for (const secret of ['discord-test-code', 'discord-access-token', 'discord-client-secret', 'oops']) {
+        expect(logged, secret).not.toContain(secret);
+    }
+});
+
+test('an unexpected failure after the code exchange gives the 500 page, not the sign-in failed page', async () => {
+    const env = makePortalEnv();
+    mockProviders();
+    const errors = errorCalls();
+    const { cookie, state } = await begin(env, 'twitch');
+    // The database fails when the login is looked up.
+    const realDb = env.DB;
+    let dbFailed = false;
+    env.DB = {
+        prepare(sql) {
+            if (sql.includes('FROM logins')) {
+                dbFailed = true;
+                throw new Error('db down');
+            }
+            return realDb.prepare(sql);
+        },
+    };
+
+    const response = await callback(env, 'twitch', { state, cookie });
+
+    expect(response.status).toBe(500);
+    const body = await response.text();
+    expect(body).not.toContain('Sign-in failed');
+    expect(body).toContain('Something went wrong');
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-session='))).toBe(false);
+    expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
+    expect(dbFailed).toBe(true);
+    expect(errors.mock.calls.some(([first]) => first instanceof Error && first.message === 'db down')).toBe(true);
+    expect(errors.mock.calls.some(([first]) => first === 'Login failed')).toBe(false);
 });
 
 test('the callback is a 404 for unknown providers', async () => {

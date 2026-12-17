@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vitest';
 import { html } from 'hono/html';
 import { page } from '../../src/portal/pages/layout.jsx';
 import { createPortal } from '../../src/portal/index.js';
-import { ADMIN_ORIGIN, count, get, htmxConfigFrom, makePortalEnv, post, send, signIn } from '../helpers/portal.js';
+import { ADMIN_ORIGIN, count, flashHtml, get, htmxConfigFrom, makePortalEnv, post, send, signIn, withFlashCookie } from '../helpers/portal.js';
+import { NotFoundError, RedirectError } from '../../src/portal/errors.js';
 import { createCommunity, enableFeature } from '../helpers/communities.js';
 
 function expectSecurityHeaders(response) {
@@ -442,4 +443,44 @@ test('a boosted htmx POST gets the same redirect and flash cookie as a plain for
         expect(response.headers.get('HX-Push-Url')).toBeNull();
         expect(response.headers.getSetCookie().some((line) => line.startsWith('__Host-flash='))).toBe(true);
     }
+});
+
+// Errors that handlers throw. The feature apps here throw them from a sub-app of the portal.
+
+async function getThrown(error) {
+    const { env, cookie } = await setUp();
+    const throwing = {
+        ...notesFeature,
+        portal(app) {
+            app.get('/throw', () => { throw error; });
+        },
+    };
+    const result = await get(env, '/c/main/notes/throw', { cookie, features: { notes: throwing } });
+    return { ...result, env, cookie };
+}
+
+test('a thrown NotFoundError gives the 404 page, and is not logged', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { response, body } = await getThrown(new NotFoundError());
+    expect(response.status).toBe(404);
+    expect(body).toContain('That page does not exist.');
+    expectSecurityHeaders(response);
+    expect(errors).not.toHaveBeenCalled();
+});
+
+test('a thrown RedirectError redirects with an error flash, and is not logged', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { response, env, cookie } = await getThrown(new RedirectError('/account', 'Nope.'));
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/account');
+    const after = await get(env, '/account', { cookie: withFlashCookie(cookie, response) });
+    expect(after.body).toContain(flashHtml('error', 'Nope.'));
+    expect(errors).not.toHaveBeenCalled();
+});
+
+test('any other thrown error gives the 500 page, and is logged', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { response } = await getThrown(new Error('bug'));
+    expect(response.status).toBe(500);
+    expect(errors.mock.calls[0][0].message).toBe('bug');
 });

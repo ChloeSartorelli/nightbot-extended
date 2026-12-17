@@ -1,6 +1,7 @@
 // The setup and usage pages of a feature. They are built from the feature's `commands`.
 // They open when the feature is off, so people can set up Nightbot before they turn it on.
-import { notFoundPage, page, table } from './layout.jsx';
+import { page, table } from './layout.jsx';
+import { NotFoundError } from '../errors.js';
 import { isFeatureEnabled } from '../../features/settings.js';
 
 const DASHBOARD_URL = 'https://nightbot.tv/commands/custom';
@@ -26,11 +27,14 @@ function nightbotSettings(name, command) {
     };
 }
 
-// Returns the feature of the request, or null when there is none.
+// Returns the feature of the request. Throws NotFoundError when there is none.
 function findFeature(c) {
     const features = c.get('features');
     const id = c.req.param('id');
-    return Object.hasOwn(features, id) ? features[id] : null;
+    if (!Object.hasOwn(features, id)) {
+        throw new NotFoundError();
+    }
+    return features[id];
 }
 
 // A banner for the top of the page when the feature is off for this community.
@@ -54,9 +58,6 @@ function commandList(feature) {
 // GET /c/:community/features/:id/setup
 export async function showFeatureSetup(c) {
     const feature = findFeature(c);
-    if (!feature) {
-        return notFoundPage(c);
-    }
     const banner = await offBanner(c, feature);
     const commands = commandList(feature).map(([name, command]) => nightbotSettings(name, command));
     if (commands.length === 0) {
@@ -112,9 +113,6 @@ export async function showFeatureSetup(c) {
 // GET /c/:community/features/:id/usage
 export async function showFeatureUsage(c) {
     const feature = findFeature(c);
-    if (!feature) {
-        return notFoundPage(c);
-    }
     const banner = await offBanner(c, feature);
     const takesInput = commandList(feature).some(([, command]) => command.query);
     const sections = commandList(feature).map(([, command]) => {

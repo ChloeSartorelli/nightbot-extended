@@ -10,6 +10,8 @@ import { handleCallback, handleLogout, startLink, startLogin } from './auth/rout
 import { TOKEN_SOURCE } from '../crypto.js';
 import { SLUG_SOURCE } from './slugs.js';
 import { notFoundPage, serverErrorPage } from './pages/layout.jsx';
+import { NotFoundError, RedirectError } from './errors.js';
+import { redirectWithError } from './flash.js';
 import { requirePermission } from './permissions.js';
 import { SESSION_COOKIE, getSessionUser } from './auth/sessions.js';
 import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from '../features/settings.js';
@@ -120,6 +122,12 @@ export function createPortal(features = defaultFeatures) {
     app.onError((error, c) => {
         if (error instanceof HTTPException) {
             return error.getResponse();
+        }
+        if (error instanceof NotFoundError) {
+            return notFoundPage(c);
+        }
+        if (error instanceof RedirectError) {
+            return redirectWithError(c, error.href, error.message);
         }
         console.error(error);
         return serverErrorPage(c);

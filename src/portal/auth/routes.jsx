@@ -21,11 +21,29 @@ import {
 import { createUserFromInvite, findInvite } from '../store/invites.js';
 import { COOKIE_OPTIONS } from '../http.js';
 import { flashNow, redirectWithError, setFlash } from '../flash.js';
-import { notFoundPage, page } from '../pages/layout.jsx';
+import { page } from '../pages/layout.jsx';
+import { NotFoundError } from '../errors.js';
 
 // Sent as __Host-oauth.
 const OAUTH_COOKIE = 'oauth';
 const OAUTH_COOKIE_MAX_AGE_SECONDS = 600;
+
+// An expected sign-in failure. handleCallback shows the "Sign-in failed" page for it.
+// Any other error is a bug or an outage, and goes to the portal's 500 page.
+class LoginError extends Error {
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'LoginError';
+    }
+}
+
+function requireProvider(c) {
+    const provider = getProvider(c.env, c.req.param('provider'));
+    if (!provider) {
+        throw new NotFoundError();
+    }
+    return provider;
+}
 
 // GET /login/:provider[?invite=<token>]
 export function startLogin(c) {
@@ -45,10 +63,7 @@ export function startLink(c) {
 // Sends the browser to the provider.
 // `linkUserId` is the user who is adding a login, or null for a normal sign-in.
 async function beginOAuth(c, { invite, linkUserId }) {
-    const provider = getProvider(c.env, c.req.param('provider'));
-    if (!provider) {
-        return notFoundPage(c);
-    }
+    const provider = requireProvider(c);
 
     const codeVerifier = oauth.generateRandomCodeVerifier();
     const state = oauth.generateRandomState();
@@ -75,15 +90,12 @@ async function beginOAuth(c, { invite, linkUserId }) {
 
 // GET /callback/:provider
 export async function handleCallback(c) {
-    const provider = getProvider(c.env, c.req.param('provider'));
-    if (!provider) {
-        return notFoundPage(c);
-    }
+    const provider = requireProvider(c);
 
     const saved = readSavedLogin(getCookie(c, OAUTH_COOKIE, 'host'));
     try {
         if (!isValidSavedLogin(saved) || saved.provider !== provider.id) {
-            throw new Error('The login cookie is missing, invalid, or for another provider.');
+            throw new LoginError('The login cookie is missing, invalid, or for another provider.');
         }
         const profile = await exchangeCodeForProfile(c, provider, saved);
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
@@ -93,8 +105,16 @@ export async function handleCallback(c) {
         }
         return await signIn(c, provider, profile, saved.invite);
     } catch (error) {
-        // Log the error type and message only. Never log tokens, codes, or secrets.
-        console.error('Login failed', { provider: provider.id, name: error?.name, code: error?.code, message: error?.message });
+        if (!(error instanceof LoginError)) {
+            throw error;
+        }
+        // Log only the messages, and the cause's name and error code. Never log tokens, OAuth codes, or secrets.
+        const { cause } = error;
+        console.error('Login failed', {
+            provider: provider.id,
+            message: error.message,
+            cause: cause ? { name: cause.name, code: cause.code, message: cause.message } : undefined,
+        });
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
         flashNow(c, 'error', 'We could not sign you in.');
         return page(c, 'Sign-in failed', (
@@ -152,7 +172,7 @@ async function signIn(c, provider, profile, inviteToken) {
 async function linkLogin(c, provider, profile, linkUserId) {
     const user = c.get('user');
     if (!user || user.id !== linkUserId) {
-        throw new Error('The link was started by another user, or the session ended.');
+        throw new LoginError('The link was started by another user, or the session ended.');
     }
     const existing = await findLogin(c.env.DB, provider.id, profile.id);
     if (existing !== null && existing.userId !== user.id) {
@@ -187,7 +207,16 @@ export async function handleLogout(c) {
     return c.redirect('/', 303);
 }
 
+// Throws a LoginError if the code exchange, the profile request, or the profile check fails.
 async function exchangeCodeForProfile(c, provider, saved) {
+    try {
+        return await requestProfile(c, provider, saved);
+    } catch (error) {
+        throw new LoginError('The code exchange or the profile request failed.', { cause: error });
+    }
+}
+
+async function requestProfile(c, provider, saved) {
     const client = { client_id: provider.clientId };
     const clientAuth = oauth.ClientSecretPost(provider.clientSecret);
 

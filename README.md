@@ -387,11 +387,12 @@ In a handler, `c` gives you:
 - `c.get('access')` is `{ userId, isOwner, roles }`. See `src/portal/permissions.js`.
 - `c.env.DB` is the D1 database. `c.env` has the other bindings.
 
-Helpers:
+Helpers and errors:
 
 - `page` and `notFoundPage` are in `src/portal/pages/layout.jsx`. So are the field error helpers (`fieldError`, `errorSummary`, `fieldErrorMessage`, `fieldAttributes`) and `Form`.
 - `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. Every POST ends with one of these: a success message (`setFlash` or `flashNow`), a field error, or an error flash.
 - `redirectWithError(c, href, text)` in `src/portal/flash.js`: redirects (303) to `href` with an error message. Use it when a failed action has no field to fix, for example a button for a person who no longer exists.
+- `NotFoundError` and `RedirectError` are in `src/portal/errors.js`. A handler or a helper can throw them. The portal shows the 404 page for `NotFoundError`. For `RedirectError`, it does what `redirectWithError` does with `href` and `message`.
 - `readForm` and `readFormValues` (for repeated fields, such as checkboxes) are in `src/portal/http.js`.
 
 A POST with a mistake in a field the user typed:
@@ -403,7 +404,7 @@ A POST with a mistake in a field the user typed:
 
 Any other failed POST redirects back with `redirectWithError`.
 
-Return a `Response`, for example `page(...)` or `c.redirect(url, 303)`. A wrong method or an unknown path gets the portal's 405 or 404 page by itself.
+Return a `Response`, for example `page(...)` or `c.redirect(url, 303)`, or throw one of the errors above. Throw before any write or flash. A throw does not undo them. A wrong method or an unknown path gets the portal's 405 or 404 page by itself.
 
 ### Database tables
 

@@ -1,6 +1,7 @@
 import { ACTIONS_HEADER, Form, page, roleLabel, rowContext, table } from './layout.jsx';
 import { personNames, plainNames } from './names.jsx';
 import { redirectWithError, setFlash } from '../flash.js';
+import { RedirectError } from '../errors.js';
 import { parseUserId } from '../../params.js';
 import { deleteUser, listUsers } from '../store/users.js';
 import { REVOKE_NOTE } from './invite-ui.jsx';
@@ -36,27 +37,24 @@ export async function showUsers(c) {
     ));
 }
 
-// Returns { user } for the user in the path, or { failure } with the error Response to send.
-// Nobody can delete themselves.
+// Returns the user in the path. Throws RedirectError to /users when the user does not exist
+// or is the signed-in user.
 async function loadDeletableUser(c) {
     const userId = parseUserId(c.req.param('id'));
     const user = (await listUsers(c.env.DB)).find((entry) => entry.userId === userId);
     if (!user) {
-        return { failure: redirectWithError(c, '/users', 'That user does not exist.') };
+        throw new RedirectError('/users', 'That user does not exist.');
     }
     if (user.userId === c.get('user').id) {
-        return { failure: redirectWithError(c, '/users', 'You cannot delete yourself.') };
+        throw new RedirectError('/users', 'You cannot delete yourself.');
     }
-    return { user };
+    return user;
 }
 
 // GET /users/:id/delete
 // Asks for confirmation, like the other deletes.
 export async function showDeleteUser(c) {
-    const { user, failure } = await loadDeletableUser(c);
-    if (failure) {
-        return failure;
-    }
+    const user = await loadDeletableUser(c);
     return page(c, 'Delete user', (
         <>
             <h1>Delete this user?</h1>
@@ -72,10 +70,7 @@ export async function showDeleteUser(c) {
 
 // POST /users/:id/delete
 export async function deleteUserAction(c) {
-    const { user, failure } = await loadDeletableUser(c);
-    if (failure) {
-        return failure;
-    }
+    const user = await loadDeletableUser(c);
     if (!(await deleteUser(c.env.DB, user.userId))) {
         return redirectWithError(c, '/users', 'That user does not exist, or is the last owner. There must always be one owner.');
     }

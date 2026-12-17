@@ -6,11 +6,11 @@ import {
     fieldAttributes,
     fieldError,
     fieldErrorMessage,
-    notFoundPage,
     page,
     rowContext,
     table,
 } from '../../portal/pages/layout.jsx';
+import { NotFoundError } from '../../portal/errors.js';
 import { setFlash } from '../../portal/flash.js';
 import { readForm } from '../../portal/http.js';
 import { parsePositiveInt } from '../../params.js';
@@ -31,7 +31,7 @@ const NUM = ':num{[0-9]{1,9}}';
 export function portal(app) {
     app.get('/', (c) => showList(c));
     app.post('/add', addAction);
-    app.get(`/${NUM}/edit`, (c) => showEdit(c, readNum(c), readListState(queryParams(c))));
+    app.get(`/${NUM}/edit`, (c) => showEdit(c, readListState(queryParams(c))));
     app.post(`/${NUM}/edit`, editAction);
     app.get(`/${NUM}/delete`, showDelete);
     app.post(`/${NUM}/delete`, deleteAction);
@@ -48,6 +48,25 @@ function baseUrl(c) {
 // The quote number in the path. The route pattern allows 1 to 9 digits, but 0 is not a quote.
 function readNum(c) {
     return parsePositiveInt(c.req.param('num'));
+}
+
+// The quote number in the path. Throws NotFoundError when it is not a quote number.
+function readNumOrThrow(c) {
+    const num = readNum(c);
+    if (num === null) {
+        throw new NotFoundError();
+    }
+    return num;
+}
+
+// Returns { num, quote } for the quote in the path. Throws NotFoundError when there is none.
+async function loadQuote(c) {
+    const num = readNumOrThrow(c);
+    const quote = await getQuote(c.env.DB, c.get('community').id, num);
+    if (!quote) {
+        throw new NotFoundError();
+    }
+    return { num, quote };
 }
 
 // Search text and page number, from the query string or a form.
@@ -151,13 +170,10 @@ async function addAction(c) {
     return c.redirect(baseUrl(c), 303);
 }
 
-// `state` is the search and page to return to.
-async function showEdit(c, num, state, { errors = [], text, status = 200 } = {}) {
+// Reads the quote number from the path. `state` is the search and page to return to.
+async function showEdit(c, state, { errors = [], text, status = 200 } = {}) {
     const base = baseUrl(c);
-    const quote = num === null ? null : await getQuote(c.env.DB, c.get('community').id, num);
-    if (!quote) {
-        return notFoundPage(c);
-    }
+    const { num, quote } = await loadQuote(c);
     return page(c, `Edit quote #${num}`, (
         <>
             <h1>Edit quote #{num}</h1>
@@ -173,31 +189,24 @@ async function showEdit(c, num, state, { errors = [], text, status = 200 } = {})
 }
 
 async function editAction(c) {
-    const num = readNum(c);
-    if (num === null) {
-        return notFoundPage(c);
-    }
+    const num = readNumOrThrow(c);
     const form = await readForm(c);
     const text = form.get('text') ?? '';
     const result = await updateQuoteText(c.env.DB, c.get('community').id, num, text);
     if (!result.ok && result.code === 'not_found') {
-        return notFoundPage(c);
+        throw new NotFoundError();
     }
     const state = readListState(form);
     if (!result.ok) {
-        return showEdit(c, num, state, { errors: [fieldError(TEXT_INPUT_ID, 'Quote', result.error)], text, status: 400 });
+        return showEdit(c, state, { errors: [fieldError(TEXT_INPUT_ID, 'Quote', result.error)], text, status: 400 });
     }
     setFlash(c, 'success', `Quote #${num} saved.`);
     return c.redirect(listUrl(baseUrl(c), state), 303);
 }
 
 async function showDelete(c) {
-    const num = readNum(c);
     const base = baseUrl(c);
-    const quote = num === null ? null : await getQuote(c.env.DB, c.get('community').id, num);
-    if (!quote) {
-        return notFoundPage(c);
-    }
+    const { num, quote } = await loadQuote(c);
     const state = readListState(queryParams(c));
     return page(c, `Delete quote #${num}`, (
         <>
@@ -213,10 +222,7 @@ async function showDelete(c) {
 }
 
 async function deleteAction(c) {
-    const num = readNum(c);
-    if (num === null) {
-        return notFoundPage(c);
-    }
+    const num = readNumOrThrow(c);
     const form = await readForm(c);
     const deleted = await deleteQuote(c.env.DB, c.get('community').id, num);
     if (deleted) {

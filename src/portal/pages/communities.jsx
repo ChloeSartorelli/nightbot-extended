@@ -4,12 +4,12 @@ import {
     fieldAttributes,
     fieldError,
     fieldErrorMessage,
-    notFoundPage,
     page,
     rowContext,
     table,
 } from './layout.jsx';
 import { flashNow, setFlash } from '../flash.js';
+import { NotFoundError } from '../errors.js';
 import { readForm } from '../http.js';
 import { SLUG_MAX_LENGTH, SLUG_SOURCE } from '../slugs.js';
 import {
@@ -38,6 +38,15 @@ const confirmInputId = (id) => `confirm-${id}`;
 // The names of the inputs in a row. The rename input has no visible label, so the label is for screen readers.
 const renameLabel = (community) => `New name for ${community.name}`;
 const confirmLabel = (community) => `Type ${community.id} to confirm`;
+
+// Returns the community in the path. Throws NotFoundError when there is none.
+async function loadCommunity(c) {
+    const community = await getCommunity(c.env.DB, c.req.param('id'));
+    if (!community) {
+        throw new NotFoundError();
+    }
+    return community;
+}
 
 // GET /communities
 export async function showCommunities(c) {
@@ -169,10 +178,7 @@ export async function renameCommunityAction(c) {
     const id = c.req.param('id');
     const name = form.get('name') ?? '';
     // A field error is shown in the community's row, so the community must exist.
-    const community = await getCommunity(c.env.DB, id);
-    if (!community) {
-        return notFoundPage(c);
-    }
+    const community = await loadCommunity(c);
     const result = await renameCommunity(c.env.DB, id, name);
     if (result.error) {
         const inputId = renameInputId(id);
@@ -183,7 +189,8 @@ export async function renameCommunityAction(c) {
         });
     }
     if (result.notFound) {
-        return notFoundPage(c);
+        // The community was deleted after loadCommunity ran.
+        throw new NotFoundError();
     }
     setFlash(c, 'success', `Community renamed to "${result.name}".`);
     return c.redirect('/communities', 303);
@@ -193,7 +200,7 @@ export async function renameCommunityAction(c) {
 export async function rotateSecretAction(c) {
     const result = await rotateSecret(c.env.DB, c.req.param('id'));
     if (!result) {
-        return notFoundPage(c);
+        throw new NotFoundError();
     }
     flashNow(c, 'success', `Secret for "${c.req.param('id')}" rotated.`);
     return renderCommunities(c, { notice: secretNotice(c, `New secret for "${c.req.param('id')}"`, result.secret) });
@@ -201,10 +208,7 @@ export async function rotateSecretAction(c) {
 
 // POST /communities/<id>/delete
 export async function deleteCommunityAction(c) {
-    const community = await getCommunity(c.env.DB, c.req.param('id'));
-    if (!community) {
-        return notFoundPage(c);
-    }
+    const community = await loadCommunity(c);
     const form = await readForm(c);
     if (form.get('confirm') !== community.id) {
         const inputId = confirmInputId(community.id);
