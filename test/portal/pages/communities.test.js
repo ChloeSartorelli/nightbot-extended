@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { count, expectFieldError, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
-import { createCommunity } from '../../helpers/communities.js';
-
-function secretFrom(body) {
-    return /<pre>([0-9a-f]{64})<\/pre>/.exec(body)?.[1] ?? null;
-}
+import { createCommunity, secretFrom, secretHash } from '../../helpers/communities.js';
 
 async function ownerEnv() {
     const env = makePortalEnv();
@@ -13,7 +9,6 @@ async function ownerEnv() {
 }
 
 const communityName = (env, id) => env.DB.prepare('SELECT name FROM communities WHERE id = ?').bind(id).first('name');
-const secretHash = (env, id) => env.DB.prepare('SELECT secret_hash FROM communities WHERE id = ?').bind(id).first('secret_hash');
 
 // The routes check the permission before they do anything.
 describe('a non-owner', () => {
@@ -26,17 +21,16 @@ describe('a non-owner', () => {
     test.each([
         ['/communities/create', { id: 'new', name: 'New' }],
         ['/communities/a/rename', { name: 'Hacked' }],
-        ['/communities/a/rotate', {}],
         ['/communities/a/delete', { confirm: 'a' }],
     ])('cannot post to %s', async (path, form) => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'a');
         const admin = await signIn(env, { roles: { a: 'admin' } });
-        const hashBefore = await secretHash(env, 'a');
+        const hashBefore = await secretHash(env.DB, 'a');
         expect((await post(env, path, { cookie: admin.cookie, form })).response.status).toBe(403);
         expect(await count(env, 'communities')).toBe(1);
         expect(await communityName(env, 'a')).toBe('Name of a');
-        expect(await secretHash(env, 'a')).toBe(hashBefore);
+        expect(await secretHash(env.DB, 'a')).toBe(hashBefore);
     });
 });
 
@@ -154,21 +148,13 @@ describe('renaming', () => {
     });
 });
 
-describe('rotating', () => {
-    test('shows the new secret once', async () => {
+describe('the old rotate route', () => {
+    test('no longer exists', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
-        const before = await secretHash(env, 'main');
-        const { response, body } = await post(env, '/communities/main/rotate', { cookie });
-        expect(response.status).toBe(200);
-        expect(secretFrom(body)).not.toBe(null);
-        expect(await secretHash(env, 'main')).not.toBe(before);
-        expect(secretFrom((await get(env, '/communities', { cookie })).body)).toBe(null);
-    });
-
-    test('an unknown community is a 404', async () => {
-        const { env, cookie } = await ownerEnv();
-        expect((await post(env, '/communities/nope/rotate', { cookie })).response.status).toBe(404);
+        const before = await secretHash(env.DB, 'main');
+        expect((await post(env, '/communities/main/rotate', { cookie })).response.status).toBe(404);
+        expect(await secretHash(env.DB, 'main')).toBe(before);
     });
 });
 
@@ -231,13 +217,6 @@ test('renaming and deleting a community each show a message on the next page, on
 
     const deleted = await followRedirect(env, cookie, await post(env, '/communities/a/delete', { cookie, form: { confirm: 'a' } }));
     expect(deleted.body).toContain(flashHtml('success', 'Community &quot;a&quot; deleted.'));
-});
-
-test('rotating a secret confirms it on the page that shows the new secret', async () => {
-    const { env, cookie } = await ownerEnv();
-    await createCommunity(env.DB, 'a');
-    const { body } = await post(env, '/communities/a/rotate', { cookie });
-    expect(body).toContain(flashHtml('success', 'Secret for &quot;a&quot; rotated.'));
 });
 
 test('a refused create, rename, or delete is a 400 with an alert summary and no flash message', async () => {

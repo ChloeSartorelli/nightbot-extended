@@ -1,8 +1,19 @@
-import { Form, notFoundPage, page, rowContext } from './layout.jsx';
+import {
+    Form,
+    errorSummary,
+    fieldAttributes,
+    fieldError,
+    fieldErrorMessage,
+    notFoundPage,
+    page,
+    rowContext,
+} from './layout.jsx';
 import { can } from '../permissions.js';
-import { setFlash } from '../flash.js';
-import { readFormValues } from '../http.js';
-import { getCommunity } from '../store/communities.js';
+import { flashNow, setFlash } from '../flash.js';
+import { NotFoundError } from '../errors.js';
+import { secretNotice } from './secret-ui.jsx';
+import { readForm, readFormValues } from '../http.js';
+import { getCommunity, rotateSecret } from '../store/communities.js';
 import { listEnabledFeatureIds, saveEnabledFeatures } from '../../features/settings.js';
 
 // Middleware for every route under /c/:community. It runs after the sign-in check.
@@ -19,6 +30,15 @@ export async function openCommunity(c, next) {
 
 // GET /c/:community
 export async function showCommunity(c) {
+    return renderCommunity(c);
+}
+
+const CONFIRM_ROTATE_ID = 'confirm-rotate';
+const CONFIRM_ROTATE_LABEL = 'Confirm secret rotation';
+
+// `notice` is shown above the page content, for example a new secret.
+// `errors` are the field errors of the rotate form.
+async function renderCommunity(c, { notice = null, errors = [], status = 200 } = {}) {
     const community = c.get('community');
     const features = Object.values(c.get('features'));
     const enabledIds = await listEnabledFeatureIds(c.env.DB, community.id);
@@ -48,13 +68,32 @@ export async function showCommunity(c) {
     const people = can(c.get('access'), 'viewPeople', { communityId: community.id })
         ? <p><a href={`/c/${community.id}/people`}>People</a></p>
         : null;
+    const secretSection = can(c.get('access'), 'rotateSecret', { communityId: community.id })
+        ? (
+            <>
+                <h2>Secret</h2>
+                <p>The new secret is shown once. Update the Nightbot base commands with it.</p>
+                <Form method="post" action={`/c/${community.id}/secret/rotate`}>
+                    {errorSummary(errors)}
+                    <label class="check">
+                        <input type="checkbox" name="confirm" value="yes" required {...fieldAttributes(errors, CONFIRM_ROTATE_ID)} />
+                        I understand that the old secret stops working straight away
+                    </label>
+                    {fieldErrorMessage(errors, CONFIRM_ROTATE_ID)}
+                    <button type="submit" class="secondary">Rotate secret</button>
+                </Form>
+            </>
+        )
+        : null;
     return page(c, community.name, (
         <>
             <h1>{community.name}</h1>
+            {notice}
             {items.length > 0 ? <><h2>Features</h2>{featureSection}</> : <p class="muted">No features yet.</p>}
             {people}
+            {secretSection}
         </>
-    ));
+    ), status);
 }
 
 // POST /c/:community/features
@@ -65,4 +104,21 @@ export async function saveFeatures(c) {
     await saveEnabledFeatures(c.env.DB, community.id, Object.keys(c.get('features')), ticked);
     setFlash(c, 'success', 'Features saved.');
     return c.redirect(`/c/${community.id}`, 303);
+}
+
+// POST /c/:community/secret/rotate
+export async function rotateSecretAction(c) {
+    const community = c.get('community');
+    const form = await readForm(c);
+    if (form.get('confirm') !== 'yes') {
+        const message = 'Tick the box to confirm that you want to rotate the secret.';
+        return renderCommunity(c, { errors: [fieldError(CONFIRM_ROTATE_ID, CONFIRM_ROTATE_LABEL, message)], status: 400 });
+    }
+    const result = await rotateSecret(c.env.DB, community.id);
+    if (!result) {
+        // The community was deleted after openCommunity ran.
+        throw new NotFoundError();
+    }
+    flashNow(c, 'success', `Secret for "${community.id}" rotated.`);
+    return renderCommunity(c, { notice: secretNotice(c, `New secret for "${community.id}"`, result.secret) });
 }

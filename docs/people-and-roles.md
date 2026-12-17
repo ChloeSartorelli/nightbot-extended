@@ -2,8 +2,8 @@
 
 Open a community in the portal, then People.
 
-- Owner: can do everything. Owners create, rename, rotate, and delete communities, invite and remove owners, see and delete users, and edit every community. There is always at least one owner.
-- Admin: can edit their community, turn its features on or off, and invite and remove editors in it. Admins cannot touch other admins or owners.
+- Owner: can do everything. Owners create, rename, and delete communities, invite and remove owners, see and delete users, and edit every community. There is always at least one owner.
+- Admin: can edit their community, turn its features on or off, rotate its secret, and invite and remove editors in it. Admins cannot touch other admins or owners.
 - Editor: can edit their community only.
 
 A person has one role in a community. An admin can do everything an editor can.
@@ -17,6 +17,8 @@ To add someone:
 You can revoke a pending invite from the same page. If someone accepts an invite for a lower role than they already have, they keep the higher role.
 
 Invite links stay valid after you remove the person who holds one. Revoke any invite that they still have.
+
+Whoever creates a community or rotates its secret sees the secret once. After you remove an owner or an admin, rotate the secrets they could have seen.
 
 An owner who also has a role in a community shows on the People page with an "Owner" tag. Removing their role does not remove their access, because owners can use every community.
 

@@ -14,8 +14,11 @@ import { forbiddenPage } from './pages/layout.jsx';
 const COMMUNITY_ROLES = ['admin', 'editor'];
 
 const RULES = {
-    // Create, rename, rotate, and delete communities.
+    // Create, rename, and delete communities.
     manageCommunities: (access) => access.isOwner,
+
+    // Rotate a community's secret. { communityId }
+    rotateSecret: (access, { communityId }) => access.isOwner || isAdminOf(access, communityId),
 
     // Turn a community's features on or off. { communityId }
     manageFeatures: (access, { communityId }) => access.isOwner || isAdminOf(access, communityId),

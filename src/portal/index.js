@@ -18,7 +18,7 @@ import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from '../features/settings.js';
 import { loadAccess } from './store/users.js';
 import { showHome } from './pages/home.jsx';
 import { showFeatureSetup, showFeatureUsage } from './pages/feature-help.jsx';
-import { openCommunity, saveFeatures, showCommunity } from './pages/community.jsx';
+import { openCommunity, rotateSecretAction, saveFeatures, showCommunity } from './pages/community.jsx';
 import {
     inviteMember,
     removeCommunityMember,
@@ -29,7 +29,6 @@ import {
     createCommunityAction,
     deleteCommunityAction,
     renameCommunityAction,
-    rotateSecretAction,
     showCommunities,
 } from './pages/communities.jsx';
 import { OWNER_INVITE, inviteOwner, removeOwnerAction, revokeOwnerInvite, showOwners } from './pages/owners.jsx';
@@ -148,7 +147,6 @@ export function createPortal(features = defaultFeatures) {
     app.get('/communities', ...manageCommunities, showCommunities);
     app.post('/communities/create', ...manageCommunities, createCommunityAction);
     app.post(`/communities/${ID}/rename`, ...manageCommunities, renameCommunityAction);
-    app.post(`/communities/${ID}/rotate`, ...manageCommunities, rotateSecretAction);
     app.post(`/communities/${ID}/delete`, ...manageCommunities, deleteCommunityAction);
 
     const manageOwners = [requireUser, requirePermission('manageOwners')];
@@ -167,6 +165,11 @@ export function createPortal(features = defaultFeatures) {
     // The pattern with /* also matches /c/:community itself.
     app.use(`/c/${COMMUNITY}/*`, requireUser, openCommunity);
     app.get(`/c/${COMMUNITY}`, showCommunity);
+    app.post(
+        `/c/${COMMUNITY}/secret/rotate`,
+        requirePermission('rotateSecret', (c) => ({ communityId: c.get('community').id })),
+        rotateSecretAction,
+    );
 
     app.post(
         `/c/${COMMUNITY}/features`,

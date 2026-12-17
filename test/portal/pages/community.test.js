@@ -1,6 +1,7 @@
-import { expect, test } from 'vitest';
-import { flashHtml, followRedirect, get, makePortalEnv, post, signIn } from '../../helpers/portal.js';
-import { createCommunity, enableFeature } from '../../helpers/communities.js';
+import { describe, expect, test } from 'vitest';
+import { expectFieldError, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { SECRET, createCommunity, enableFeature, secretFrom, secretHash } from '../../helpers/communities.js';
+import { sha256Hex } from '../../../src/crypto.js';
 
 test('members see the community name', async () => {
     const env = makePortalEnv();
@@ -189,4 +190,84 @@ test('saving features shows a message on the community page, once', async () => 
     expect(saved.location).toBe('/c/main');
     expect(saved.body).toContain(flashHtml('success', 'Features saved.'));
     expect((await get(env, '/c/main', { cookie })).body).not.toContain('class="flash');
+});
+
+describe('rotating the secret', () => {
+    const rotate = (env, cookie, form = { confirm: 'yes' }) => post(env, '/c/main/secret/rotate', { cookie, form });
+    const storedHash = (env) => secretHash(env.DB, 'main');
+    const hasRotateButton = (body) => body.includes('Rotate secret</button>');
+
+    test.each([
+        ['an owner', { owner: true }],
+        ['an admin', { roles: { main: 'admin' } }],
+    ])('%s sees the button, can rotate, and sees the new secret once', async (label, options) => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main', SECRET);
+        const { cookie } = await signIn(env, options);
+        const page = await get(env, '/c/main', { cookie });
+        expect(hasRotateButton(page.body)).toBe(true);
+        expect(page.body).toContain('action="/c/main/secret/rotate"');
+        const checkbox = inputTag(page.body, 'confirm-rotate');
+        expect(checkbox).toContain('name="confirm"');
+        expect(checkbox).toContain('value="yes"');
+        expect(checkbox).toContain('required');
+
+        const { response, body } = await rotate(env, cookie);
+        expect(response.status).toBe(200);
+        expect(body).toContain(flashHtml('success', 'Secret for &quot;main&quot; rotated.'));
+        const secret = secretFrom(body);
+        expect(secret).not.toBe(null);
+        expect(body).toContain(`$(urlfetch https://${env.BOT_HOST}/${secret}/run?$(query))`);
+        expect(await storedHash(env)).toBe(await sha256Hex(secret));
+        expect(secret).not.toBe(SECRET);
+        expect(secretFrom((await get(env, '/c/main', { cookie })).body)).toBe(null);
+    });
+
+    test.each([
+        ['an owner, with no confirm', { owner: true }, {}],
+        ['an admin, with no confirm', { roles: { main: 'admin' } }, {}],
+        ['an admin, with a wrong confirm value', { roles: { main: 'admin' } }, { confirm: 'on' }],
+    ])('%s, cannot rotate', async (label, options, form) => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main', SECRET);
+        const { cookie } = await signIn(env, options);
+        const before = await storedHash(env);
+        const { response, body } = await rotate(env, cookie, form);
+        expect(response.status).toBe(400);
+        expectFieldError(body, {
+            inputId: 'confirm-rotate',
+            label: 'Confirm secret rotation',
+            message: 'Tick the box to confirm that you want to rotate the secret.',
+        });
+        expect(secretFrom(body)).toBe(null);
+        expect(await storedHash(env)).toBe(before);
+    });
+
+    test('an editor sees no button or Secret section, and cannot rotate', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        const { cookie } = await signIn(env, { roles: { main: 'editor' } });
+        const before = await storedHash(env);
+        const { body } = await get(env, '/c/main', { cookie });
+        expect(hasRotateButton(body)).toBe(false);
+        expect(body).not.toContain('<h2>Secret</h2>');
+        expect((await rotate(env, cookie)).response.status).toBe(403);
+        expect(await storedHash(env)).toBe(before);
+    });
+
+    test('a user with no role gets a 404', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        await createCommunity(env.DB, 'other');
+        const { cookie } = await signIn(env, { roles: { other: 'admin' } });
+        const before = await storedHash(env);
+        expect((await rotate(env, cookie)).response.status).toBe(404);
+        expect(await storedHash(env)).toBe(before);
+    });
+
+    test('an unknown community is a 404', async () => {
+        const env = makePortalEnv();
+        const { cookie } = await signIn(env, { owner: true });
+        expect((await post(env, '/c/nope/secret/rotate', { cookie, form: { confirm: 'yes' } })).response.status).toBe(404);
+    });
 });

@@ -25,6 +25,16 @@ export async function createCommunity(db, id = 'main', secret = null) {
     return { id, name };
 }
 
+// Returns the one-time secret shown in a page, or null.
+export function secretFrom(body) {
+    return /<pre>([0-9a-f]{64})<\/pre>/.exec(body)?.[1] ?? null;
+}
+
+// Returns a community's stored secret hash, with plain SQL.
+export function secretHash(db, id) {
+    return db.prepare('SELECT secret_hash FROM communities WHERE id = ?').bind(id).first('secret_hash');
+}
+
 // Turns a feature on for a community, with plain SQL so tests do not depend on the store.
 export async function enableFeature(db, communityId, featureId) {
     await db

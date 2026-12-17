@@ -42,6 +42,12 @@ const cases = [
     [editorOfA, 'editor of a', 'manageFeatures', { communityId: 'a' }, false],
     [nobody, 'nobody', 'manageFeatures', { communityId: 'a' }, false],
 
+    [owner, 'owner', 'rotateSecret', { communityId: 'a' }, true],
+    [adminOfA, 'admin of a', 'rotateSecret', { communityId: 'a' }, true],
+    [adminOfA, 'admin of a', 'rotateSecret', { communityId: 'b' }, false],
+    [editorOfA, 'editor of a', 'rotateSecret', { communityId: 'a' }, false],
+    [nobody, 'nobody', 'rotateSecret', { communityId: 'a' }, false],
+
     [owner, 'owner', 'viewPeople', { communityId: 'a' }, true],
     [adminOfA, 'admin of a', 'viewPeople', { communityId: 'a' }, true],
     [adminOfA, 'admin of a', 'viewPeople', { communityId: 'b' }, false],

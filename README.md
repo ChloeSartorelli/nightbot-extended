@@ -21,7 +21,7 @@ One Worker serves two hostnames. Requests to `ADMIN_HOST` (for example `admin.ex
 Nightbot commands get set up to route to the chat API, using a secret key to identify which community the command is coming from and get variables to indicate the feature to use, and any other options. The chat API sends a response which nightbot puts into chat.
 
 > [!IMPORTANT]
-> Nightbot's public command list hides `urlfetch` URLs. It shows `[urlfetch [query]]`. So the secret is only visible to people who can edit commands in your Nightbot dashboard.
+> Nightbot's public command list hides `urlfetch` URLs. It shows `[urlfetch [query]]`. So chat viewers cannot see the secret. People who can edit commands in your Nightbot dashboard can see it. The portal also shows it once to whoever creates the community or rotates its secret.
 
 There's also a web portal where communities and features can be managed, including things like adding/editing quotes if you don't want to use the nightbot commands for some actions.
 
@@ -36,7 +36,7 @@ There's also a web portal where communities and features can be managed, includi
 
 ### Portal
 
-- System owners create communities and see each community's secret once, when it is created or rotated. Only a hash is stored.
+- System owners create communities. A community's secret is shown once, when the community is created or its secret is rotated. Only a hash is stored. For who can rotate a secret, see [People and roles](docs/people-and-roles.md).
 - Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors and admins, and system owners.
 - All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands and main portal pages stop working until it is turned on again. Its Setup and Usage pages still open.
 - People sign in with Twitch or Discord. The portal stores their provider IDs and display names, never a password.

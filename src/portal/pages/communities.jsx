@@ -11,6 +11,7 @@ import {
 import { flashNow, setFlash } from '../flash.js';
 import { NotFoundError } from '../errors.js';
 import { readForm } from '../http.js';
+import { secretNotice } from './secret-ui.jsx';
 import { SLUG_MAX_LENGTH, SLUG_SOURCE } from '../slugs.js';
 import {
     MAX_NAME_LENGTH,
@@ -19,7 +20,6 @@ import {
     getCommunity,
     listCommunities,
     renameCommunity,
-    rotateSecret,
 } from '../store/communities.js';
 
 // The portal has checked the manageCommunities permission of these routes (see index.js).
@@ -73,9 +73,6 @@ function communityRow(community, errors, input) {
                     />{' '}
                     <button type="submit" class="secondary">Rename{rowContext(name)}</button>
                     {fieldErrorMessage(errors, renameId)}
-                </Form>
-                <Form method="post" action={`/communities/${id}/rotate`}>
-                    <button type="submit" class="secondary">Rotate secret{rowContext(`for ${name}`)}</button>
                 </Form>
                 <Form method="post" action={`/communities/${id}/delete`}>
                     <label>
@@ -139,21 +136,6 @@ async function renderCommunities(c, { notice = null, createErrors = [], rowError
     ), status);
 }
 
-// Shows a secret once, with the Nightbot base command to paste.
-function secretNotice(c, title, secret) {
-    const command = `$(urlfetch https://${c.env.BOT_HOST}/${secret}/run?$(query))`;
-    return (
-        <div class="notice">
-            <h2>{title}</h2>
-            <p>Copy these now. They cannot be shown again. Only a hash of the secret is stored.</p>
-            <p>Secret:</p>
-            <pre>{secret}</pre>
-            <p>Nightbot base command response. Use it for both <code>!botapi</code> and <code>!botapi-mod</code>, in the Nightbot dashboard only:</p>
-            <pre>{command}</pre>
-        </div>
-    );
-}
-
 // POST /communities/create
 export async function createCommunityAction(c) {
     const form = await readForm(c);
@@ -194,16 +176,6 @@ export async function renameCommunityAction(c) {
     }
     setFlash(c, 'success', `Community renamed to "${result.name}".`);
     return c.redirect('/communities', 303);
-}
-
-// POST /communities/<id>/rotate
-export async function rotateSecretAction(c) {
-    const result = await rotateSecret(c.env.DB, c.req.param('id'));
-    if (!result) {
-        throw new NotFoundError();
-    }
-    flashNow(c, 'success', `Secret for "${c.req.param('id')}" rotated.`);
-    return renderCommunities(c, { notice: secretNotice(c, `New secret for "${c.req.param('id')}"`, result.secret) });
 }
 
 // POST /communities/<id>/delete
