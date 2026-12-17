@@ -16,7 +16,16 @@ docs/             Setup, maintenance, and developer guides
 
 ## How it works
 
-Chat commands:
+One Worker serves two hostnames. Requests to `ADMIN_HOST` (for example `admin.example.com`) go to the portal. Any other hostname goes to the chat API.
+
+Nightbot commands get set up to route to the chat API, using a secret key to identify which community the command is coming from and get variables to indicate the feature to use, and any other options. The chat API sends a response which nightbot puts into chat.
+
+> [!IMPORTANT]
+> Nightbot's public command list hides `urlfetch` URLs. It shows `[urlfetch [query]]`. So the secret is only visible to people who can edit commands in your Nightbot dashboard.
+
+There's also a web portal where communities and features can be managed, including things like adding/editing quotes if you don't want to use the nightbot commands for some actions.
+
+### Chat commands
 
 1. Someone types a command in chat, for example `!quote 3`.
 2. Nightbot finds the alias and runs the base command, `!botapi`.
@@ -25,20 +34,17 @@ Chat commands:
 5. The Worker hashes the secret in the path and finds the community in D1. No match means "Not found".
 6. The Worker finds the action (`quote`) in the feature registry. If its feature is not turned on for that community, the reply is "That feature isn't enabled for this community." Otherwise it runs the action and replies in plain text. Nightbot posts the reply in chat.
 
-Nightbot's public command list hides `urlfetch` URLs. It shows `[urlfetch [query]]`. So the secret is only visible to people who can edit commands in your Nightbot dashboard.
+### Portal
 
-Portal:
-
-- One Worker serves two hostnames. Requests to `ADMIN_HOST` (for example `admin.example.com`) go to the portal. Every other hostname goes to the chat API.
+- System owners create communities and see each community's secret once, when it is created or rotated. Only a hash is stored.
+- Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors and admins, and system owners.
+- All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands and main portal pages stop working until it is turned on again. Its Setup and Usage pages still open.
 - People sign in with Twitch or Discord. The portal stores their provider IDs and display names, never a password.
-- Sign-in is by invite only. See [People and roles](docs/people-and-roles.md).
-- One person is one user, with one or more logins (a Twitch account, a Discord account, or both). A person can add a second login on their account page.
-- A cron trigger runs every hour. Each run refreshes the display names of due logins. Discord names are refreshed only if you set the optional bot token.
-- A login is due when it was never checked, or was last checked 24 hours or more ago. So a login is checked about once a day, up to the limits in the next point. A login also counts as checked when its name comes from the provider at sign-in, or when the login is added.
-- Each run checks up to 800 Twitch logins and 35 Discord logins. That is up to 19,200 Twitch logins and 840 Discord logins a day. These numbers come from the constants at the top of `src/refresh-names.js`.
-- Owners create communities and see each community's secret once, when it is created or rotated. Only a hash is stored.
-- Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors, admins, and owners.
-- Features start off in every community. An admin or owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. Its chat commands and its other portal pages stop working until it is turned on again. Its Setup and Usage pages still open.
+  - Sign-in is by invite only. See [People and roles](docs/people-and-roles.md).
+  - One person is one user, with one or more logins (a Twitch account, a Discord account, or both). A person can add a second login on their account page.
+- A cron trigger runs every hour to refresh the display names of due logins. Discord names are refreshed only if you set the optional bot token.
+  - A login is due when it was never checked, or was last checked 24 hours or more ago. So a login is checked about once a day, up to the limits in the next point. A login also counts as checked when its name comes from the provider at sign-in, or when the login is added.
+  - Each run checks up to 800 Twitch logins and 35 Discord logins. That is up to 19,200 Twitch logins and 840 Discord logins a day. These numbers come from the constants at the top of `src/refresh-names.js`.
 
 ## Docs
 
