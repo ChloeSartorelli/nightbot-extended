@@ -246,3 +246,18 @@ describe('name chip tooltips', () => {
         });
     });
 });
+
+describe('greyed button tooltips', () => {
+    const greyed = '<button type="button" class="button secondary small tip-button" aria-disabled="true" aria-describedby="grey-tip">Edit</button>'
+        + '<span role="tooltip" id="grey-tip" class="chip-tip" popover="manual">Only Clipper can edit this clip.</span>';
+
+    test('focus and hover show the tooltip, and Escape hides it', async () => {
+        document.body.innerHTML = `<p>Before</p>${greyed}<p>After</p>`;
+        await userEvent.tab();
+        await expect.element(tip('Only Clipper can edit this clip.')).toBeVisible();
+        await userEvent.keyboard('{Escape}');
+        await expect.element(tip('Only Clipper can edit this clip.')).not.toBeVisible();
+        await userEvent.hover(page.getByRole('button', { name: 'Edit' }));
+        await expect.element(tip('Only Clipper can edit this clip.')).toBeVisible();
+    });
+});

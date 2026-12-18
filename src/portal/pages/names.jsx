@@ -1,7 +1,7 @@
 // How people are shown in the portal. One person (user) can have several logins, so a person
 // is a list of logins. Pages call personNames() everywhere a person appears.
-import { randomHex } from '../../crypto.js';
 import { providerLabel } from '../auth/providers.js';
+import { tooltipButton } from './tooltip.jsx';
 
 // Groups query rows by user. Each row needs user_id, provider, provider_user_id, and display_name.
 // `extra(row)` returns other fields to copy from the first row of each user.
@@ -39,8 +39,6 @@ export function plainNames(logins) {
 // lists all of them. The mark is for sighted users. Screen readers read the tooltip as the
 // description of the chip. src/client/tooltip.js shows and hides the tooltip.
 // The chip is a button so that touch users have something to tap to open the details.
-// Each tooltip ID has a random part, because a page can show the same person twice. A counter
-// would give different HTML for the same data, and would show how busy the Worker is.
 export function personNames(logins) {
     const byName = new Map();
     for (const login of logins) {
@@ -54,19 +52,19 @@ export function personNames(logins) {
     for (const [name, group] of byName) {
         const tip = group.map((login) => `${providerLabel(login.provider)} · ${login.provider}:${login.providerUserId}`).join('\n');
         const marks = group.map((login) => providerLabel(login.provider).charAt(0)).join('');
-        const tipId = `chip-tip-${randomHex(4)}`;
         if (chips.length > 0) {
             chips.push(' ');
         }
-        chips.push(
-            <span class="chip-wrap">
-                <button type="button" class="chip" aria-describedby={tipId}>
+        chips.push(tooltipButton({
+            buttonClass: 'chip',
+            text: tip,
+            children: (
+                <>
                     <span class="chip-mark" aria-hidden="true">{marks}</span>
                     <span class="chip-name">{name}</span>
-                </button>
-                <span role="tooltip" id={tipId} class="chip-tip" popover="manual">{tip}</span>
-            </span>
-        );
+                </>
+            ),
+        }));
     }
     return <>{chips}</>;
 }
