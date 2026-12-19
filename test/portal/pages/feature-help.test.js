@@ -255,7 +255,7 @@ test('the setup and usage pages have the new headings and titles', async () => {
     expect(noCommands.body).toContain('<h1>Set up Empty in Nightbot</h1>');
 });
 
-test('the setup and usage pages have a breadcrumb above the heading, and the feature links to its page only when it is on and has portal pages', async () => {
+test('the setup and usage pages have a breadcrumb above the heading, and the feature links to its page when it has portal pages, on or off', async () => {
     const { env, cookie } = await setUp();
     const crumbs = (feature, current, featureCrumb) => (
         `<nav aria-label="Breadcrumb" class="breadcrumbs"><ol><li><a href="/c/main">Name of main</a></li><li>${featureCrumb}</li><li aria-current="page">${current}</li></ol></nav>`
@@ -265,7 +265,7 @@ test('the setup and usage pages have a breadcrumb above the heading, and the fea
     // Off, with portal pages.
     for (const [page, current] of pages) {
         const { body } = await setup(env, cookie, `/c/main/features/withportal/${page}`);
-        expect(body, page).toContain(crumbs('withportal', current, 'With portal'));
+        expect(body, page).toContain(crumbs('withportal', current, '<a href="/c/main/withportal">With portal</a>'));
         expect(body.indexOf('class="breadcrumbs"')).toBeLessThan(body.indexOf('<h1>'));
     }
     // On, with portal pages.
@@ -282,9 +282,8 @@ test('the setup and usage pages have a breadcrumb above the heading, and the fea
     }
 });
 
-test('the breadcrumb of the real quotes feature links to its list when quotes are on', async () => {
+test('the breadcrumb of the real quotes feature links to its list, even when quotes are off', async () => {
     const { env, cookie } = await setUp();
-    await enableFeature(env.DB, 'main', 'quotes');
     const { body } = await get(env, '/c/main/features/quotes/setup', { cookie });
     expect(body).toContain('<li><a href="/c/main/quotes">Quotes</a></li><li aria-current="page">Set up in Nightbot</li>');
 });

@@ -561,3 +561,49 @@ test('a save with inline set to anything but 1 gets the normal redirect to the l
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe(BASE);
 });
+
+// Quotes turned off for the community.
+async function turnOff(env) {
+    await env.DB.prepare('DELETE FROM community_features').run();
+}
+
+test('while quotes are off, the list opens read-only: a banner, the quotes, and no forms or buttons', async () => {
+    const { env, cookie } = await setup();
+    await addMany(env, 'main', 2);
+    await turnOff(env);
+    const { response, body } = await get(env, BASE, { cookie });
+    expect(response.status).toBe(200);
+    expect(body).toMatch(/<p class="banner">Quotes is off for this community\.[^]*You can still read the quotes\.<\/p>/);
+    expect(body).toContain('quote 1');
+    expect(body).toContain('quote 2');
+    expect(rowCount(body)).toBe(2);
+    expect(body).not.toContain('Add a quote');
+    expect(body).not.toContain('action="/c/main/quotes/add"');
+    expect(body).not.toContain('data-edit-link');
+    expect(body).not.toContain('<dialog');
+    expect(body).not.toContain('Actions');
+    expect(body).toContain('aria-label="Search quotes"');
+    expect(body).toContain('href="/c/main/features/quotes/setup"');
+});
+
+test('while quotes are on, the list has no off banner', async () => {
+    const { env, cookie } = await setup();
+    await addMany(env, 'main', 1);
+    const { body } = await get(env, BASE, { cookie });
+    expect(body).not.toContain('Quotes is off');
+    expect(body).toContain('Add a quote');
+});
+
+test('while quotes are off, every page except the list is a 404 and nothing changes', async () => {
+    const { env, cookie } = await setup();
+    await addMany(env, 'main', 1);
+    await turnOff(env);
+    for (const path of [`${BASE}/1/edit`, `${BASE}/1/row`, `${BASE}/1/edit-row`]) {
+        expect((await get(env, path, { cookie })).response.status, path).toBe(404);
+    }
+    for (const [path, form] of [[`${BASE}/add`, { text: 'x' }], [`${BASE}/1/edit`, { text: 'changed' }], [`${BASE}/1/delete`, {}]]) {
+        expect((await post(env, path, { cookie, form })).response.status, path).toBe(404);
+    }
+    const stored = await listQuotes(env.DB, 'main');
+    expect(stored.quotes.map((q) => q.text)).toEqual([expect.stringContaining('quote 1')]);
+});

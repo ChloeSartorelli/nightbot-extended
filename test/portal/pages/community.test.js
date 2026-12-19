@@ -40,7 +40,7 @@ function quotesLinkText(body) {
 
 const hasFeaturesForm = (body) => /<form\b[^>]*action="[^"]*\/features"/.test(body);
 
-test('an admin sees an unticked checkbox for a feature that is off, with no Manage link, and a Save button', async () => {
+test('an admin sees an unticked checkbox for a feature that is off, with its Manage link, and a Save button', async () => {
     const env = makePortalEnv();
     await createCommunity(env.DB, 'main');
     const { cookie } = await signIn(env, { roles: { main: 'admin' } });
@@ -52,7 +52,7 @@ test('an admin sees an unticked checkbox for a feature that is off, with no Mana
     expect(input).not.toMatch(/\bchecked\b/);
     expect(input).not.toMatch(/\bdisabled\b/);
     expect(quotesLabel(body)).toContain('Quotes');
-    expect(body).not.toContain(QUOTES_LINK);
+    expect(body).toContain(QUOTES_LINK);
     expect(body).toContain('>Save</button>');
     expect(body).not.toContain(READ_ONLY_NOTE);
 });
@@ -131,7 +131,7 @@ test('a feature that is on in another community is off here', async () => {
     const { cookie } = await signIn(env, { owner: true });
     const { body } = await get(env, '/c/main', { cookie });
     expect(quotesInput(body)).not.toMatch(/\bchecked\b/);
-    expect(body).not.toContain(QUOTES_LINK);
+    expect(body).toContain(QUOTES_LINK);
 });
 
 test('quotes are kept when the feature is turned off and are back when it is turned on again', async () => {
@@ -145,7 +145,10 @@ test('quotes are kept when the feature is turned off and are back when it is tur
     expect((await get(env, '/c/main/quotes', { cookie })).body).toContain('keep me');
 
     await save(new URLSearchParams());
-    expect((await get(env, '/c/main/quotes', { cookie })).response.status).toBe(404);
+    // The page still opens, as a list with no forms or buttons.
+    const whileOff = await get(env, '/c/main/quotes', { cookie });
+    expect(whileOff.response.status).toBe(200);
+    expect(whileOff.body).toContain('keep me');
     expect((await env.DB.prepare('SELECT COUNT(*) AS total FROM quotes').first()).total).toBe(1);
 
     await save(new URLSearchParams([['feature', 'quotes']]));
@@ -241,7 +244,7 @@ describe('the features table', () => {
         expect([...body.matchAll(/<th>([^<]*)<\/th>/g)].map((match) => match[1])).toEqual(['Feature', 'On', 'Pages']);
     });
 
-    test.each([false, true])('shows Manage only when the feature is on (on: %s), and always Setup and Usage', async (enabled) => {
+    test.each([false, true])('always shows Manage, Setup, and Usage (on: %s)', async (enabled) => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
         if (enabled) {
@@ -251,7 +254,7 @@ describe('the features table', () => {
         const row = rowOf((await get(env, '/c/main', { cookie })).body, 'quotes');
         expect(row).toContain('href="/c/main/features/quotes/setup"');
         expect(row).toContain('href="/c/main/features/quotes/usage"');
-        expect(row.includes('href="/c/main/quotes"')).toBe(enabled);
+        expect(row).toContain('href="/c/main/quotes"');
     });
 
     test('shows no Manage link for an enabled feature without portal pages', async () => {

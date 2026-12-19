@@ -118,6 +118,31 @@ test('portal must be a function when it is present', () => {
     expect(() => buildRegistry([{ id: 'a', label: 'A', portal: () => {} }])).not.toThrow();
 });
 
+test('availableWhenOff is optional, and a list of GET or POST routes is accepted', () => {
+    for (const availableWhenOff of [undefined, [], ['POST /remove'], ['GET /other-page', 'POST /a/b-c/1']]) {
+        expect(() => buildRegistry([{ id: 'a', label: 'A', portal: () => {}, availableWhenOff }])).not.toThrow();
+    }
+});
+
+test.each([
+    ['a string', 'POST /remove'],
+    ['null', null],
+    ['an object', { 0: 'POST /remove' }],
+    ['a list with a number', [5]],
+    ['a list with an array that looks like a route', [['POST /remove']]],
+    ['a method that is not GET or POST', ['DELETE /remove']],
+    ['a lower-case method', ['post /remove']],
+    ['no space', ['POST/remove']],
+    ['no leading slash', ['POST remove']],
+    ['an upper-case letter', ['POST /Remove']],
+    ['a query string', ['GET /remove?x=1']],
+    ['a route with a trailing space', ['POST /remove ']],
+    ['a route with a newline', ['POST /remove\nGET /']],
+    ['an empty string', ['']],
+])('availableWhenOff is refused when it is %s', (name, availableWhenOff) => {
+    expect(() => buildRegistry([{ id: 'a', label: 'A', portal: () => {}, availableWhenOff }])).toThrow(/availableWhenOff/);
+});
+
 test('every name the portal reserves is refused as an id', () => {
     for (const id of RESERVED_COMMUNITY_PATHS) {
         expect(() => buildRegistry([{ id, label: 'x' }])).toThrow(/reserved/);

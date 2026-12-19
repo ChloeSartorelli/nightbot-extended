@@ -305,27 +305,86 @@ test('a feature route runs with the community and the feature already set, and s
 
 const FEATURE_OFF = 'That feature isn&#39;t enabled for this community.';
 
-test('pages of a feature that is off are a 404 with a message, for GET and POST', async () => {
+const DEEP = '/c/main/notes/deep/path';
+
+test('the main page of a feature that is off opens, and every other page is a 404 with a message, for GET and POST', async () => {
     const { env, cookie } = await setUp();
     await env.DB.prepare("UPDATE community_features SET enabled = 0 WHERE feature_id = 'notes'").run();
-    for (const path of ['/c/main/notes', '/c/main/notes/deep/path']) {
-        const result = await get(env, path, { cookie, features });
-        expect(result.response.status, path).toBe(404);
-        expect(result.body, path).toContain(FEATURE_OFF);
-        expect(result.body, path).not.toContain('notes for');
-    }
+    const main = await get(env, '/c/main/notes', { cookie, features });
+    expect(main.response.status).toBe(200);
+    expect(main.body).toContain('notes for Name of main');
+    const deep = await get(env, DEEP, { cookie, features });
+    expect(deep.response.status).toBe(404);
+    expect(deep.body).toContain(FEATURE_OFF);
+    expect(deep.body).not.toContain('notes for');
     const posted = await post(env, '/c/main/notes', { cookie, features });
     expect(posted.response.status).toBe(404);
     expect(posted.body).toContain(FEATURE_OFF);
     expect(posted.body).not.toContain('posted to');
 });
 
+// A feature with pages for several methods. Its availableWhenOff is `list`.
+function keepingFeature(list) {
+    return {
+        notes: {
+            ...notesFeature,
+            availableWhenOff: list,
+            portal(app) {
+                app.get('/', (c) => page(c, 'Notes', html`<p>on: ${String(c.get('featureIsOn'))}</p>`));
+                app.post('/', (c) => c.text(`posted: ${String(c.get('featureIsOn'))}`));
+                app.get('/other', (c) => c.text('other get'));
+                app.post('/other', (c) => c.text('other post'));
+                app.get('/third', (c) => c.text('third'));
+            },
+        },
+    };
+}
+
+test('a feature keeps the routes in availableWhenOff while it is off, and tells them it is off', async () => {
+    const { env, cookie } = await setUp();
+    const keeping = keepingFeature(['POST /', 'GET /other']);
+    expect((await get(env, '/c/main/notes', { cookie, features: keeping })).body).toContain('on: true');
+    await env.DB.prepare('DELETE FROM community_features').run();
+    expect((await get(env, '/c/main/notes', { cookie, features: keeping })).body).toContain('on: false');
+    expect((await post(env, '/c/main/notes', { cookie, features: keeping })).body).toBe('posted: false');
+    expect((await get(env, '/c/main/notes/other', { cookie, features: keeping })).body).toBe('other get');
+    // A path that is not in the list stays a 404.
+    expect((await get(env, '/c/main/notes/third', { cookie, features: keeping })).response.status).toBe(404);
+});
+
+test('a listed POST route is allowed while the feature is off, and still needs the Origin check', async () => {
+    const { env, cookie } = await setUp();
+    await env.DB.prepare('DELETE FROM community_features').run();
+    const keeping = keepingFeature(['POST /other']);
+    const posted = await post(env, '/c/main/notes/other', { cookie, features: keeping });
+    expect(posted.response.status).toBe(200);
+    expect(posted.body).toBe('other post');
+    expect((await post(env, '/c/main/notes/other', { cookie, features: keeping, origin: 'https://evil.test' })).response.status).toBe(403);
+});
+
+test('a method that is not in availableWhenOff stays a 404 while the feature is off', async () => {
+    const { env, cookie } = await setUp();
+    await env.DB.prepare('DELETE FROM community_features').run();
+    const keeping = keepingFeature(['GET /other']);
+    expect((await get(env, '/c/main/notes/other', { cookie, features: keeping })).response.status).toBe(200);
+    expect((await post(env, '/c/main/notes/other', { cookie, features: keeping })).response.status).toBe(404);
+});
+
+test('HEAD follows GET while the feature is off', async () => {
+    const { env, cookie } = await setUp();
+    await env.DB.prepare('DELETE FROM community_features').run();
+    const keeping = keepingFeature(['GET /other']);
+    for (const [path, status] of [['/c/main/notes', 200], ['/c/main/notes/other', 200], ['/c/main/notes/third', 404]]) {
+        expect((await send(env, 'HEAD', path, { cookie, features: keeping })).response.status, path).toBe(status);
+    }
+});
+
 test('a feature that has never been saved is off, and another community having it on does not count', async () => {
     const { env, cookie } = await setUp({ main: 'editor', other: 'editor' });
-    const result = await get(env, '/c/other/notes', { cookie, features });
+    const result = await get(env, '/c/other/notes/deep/path', { cookie, features });
     expect(result.response.status).toBe(404);
     expect(result.body).toContain(FEATURE_OFF);
-    expect((await get(env, '/c/main/notes', { cookie, features })).response.status).toBe(200);
+    expect((await get(env, DEEP, { cookie, features })).response.status).toBe(200);
 });
 
 // Saving features.
@@ -342,7 +401,7 @@ test('an admin saving features with nothing ticked turns them off and goes back 
     const result = await postFeatures(env, 'main', cookie, []);
     expect(result.response.status).toBe(303);
     expect(result.response.headers.get('Location')).toBe('/c/main');
-    expect((await get(env, '/c/main/notes', { cookie, features })).response.status).toBe(404);
+    expect((await get(env, DEEP, { cookie, features })).response.status).toBe(404);
 });
 
 test('an admin saving features turns the ticked ones on', async () => {

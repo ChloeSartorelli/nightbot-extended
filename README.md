@@ -39,7 +39,7 @@ There's also a web portal where communities and features can be managed, includi
 
 - System owners create communities. A community's secret is shown once, when the community is created or its secret is rotated. Only a hash is stored. For who can rotate a secret, see [People and roles](docs/01_people-and-roles.md).
 - Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors and admins, and system owners.
-- All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands and main portal pages stop working until it is turned on again. Its Setup and Usage pages still open.
+- All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands stop working until it is turned on again. Its main portal page, Setup page, and Usage page still open, but the main page is read-only. Its other portal pages stop working. A feature can list some of them as still available.
 - People sign in with Twitch or Discord. The portal stores their provider IDs and display names, never a password.
   - Sign-in is by invite only. See [People and roles](docs/01_people-and-roles.md).
   - One person is one user, with one or more logins (a Twitch account, a Discord account, or both). A person can add a second login on their account page.

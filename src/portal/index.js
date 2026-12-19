@@ -95,6 +95,7 @@ async function requireSameOrigin(c, next) {
 //   features  The feature registry (id -> feature).
 //   user      The signed-in user { id, displayName, ... }, or null.
 //   access    { userId, isOwner, roles } for that user, or null. See permissions.js.
+//   featureIsOn  On a feature page: false when the feature is off and the page is one that stays open.
 function loadSession(features) {
     return async (c, next) => {
         c.set('features', features);
@@ -108,6 +109,15 @@ function loadSession(features) {
 // Route middleware: signed-out visitors go to the home page.
 function requireUser(c, next) {
     return c.get('user') ? next() : c.redirect('/', 303);
+}
+
+// True if the request is for a page that the feature keeps while it is off. `prefix` is the feature's URL.
+// The main page (GET /) always stays. The feature's `availableWhenOff` list adds other routes.
+function isAvailableWhenOff(c, feature, prefix) {
+    const method = c.req.method === 'HEAD' ? 'GET' : c.req.method;
+    const path = c.req.path.slice(prefix.length) || '/';
+    const route = `${method} ${path}`;
+    return route === 'GET /' || (feature.availableWhenOff ?? []).includes(route);
 }
 
 // Creates the portal. `features` can be replaced in tests.
@@ -188,12 +198,16 @@ export function createPortal(features = defaultFeatures) {
     // Feature pages. Each feature adds its routes to its own Hono app. See src/features/index.js.
     for (const feature of Object.values(features)) {
         if (feature.portal) {
-            // A feature that is off for the community has no pages.
+            // A feature that is off for the community has no pages, except its main page (GET /) and the routes in its
+            // `availableWhenOff` list ("METHOD /path" in the feature's own app). `featureIsOn` tells those pages.
             app.use(`/c/${COMMUNITY}/${feature.id}/*`, async (c, next) => {
-                if (!await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id)) {
+                const community = c.get('community');
+                const isOn = await isFeatureEnabled(c.env.DB, community.id, feature.id);
+                if (!isOn && !isAvailableWhenOff(c, feature, `/c/${community.id}/${feature.id}`)) {
                     return notFoundPage(c, FEATURE_OFF_MESSAGE);
                 }
                 c.set('feature', feature);
+                c.set('featureIsOn', isOn);
                 await next();
             });
             const featureApp = new Hono();

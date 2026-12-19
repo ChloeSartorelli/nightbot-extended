@@ -7,6 +7,13 @@ const FEATURES = [
     quotes,
 ];
 
+// A route of a feature's own app, as "METHOD /path".
+const ROUTE_PATTERN = /^(GET|POST) \/[a-z0-9/-]*$/;
+
+function isRouteList(routes) {
+    return Array.isArray(routes) && routes.every((route) => typeof route === 'string' && ROUTE_PATTERN.test(route));
+}
+
 function isNonEmptyString(value) {
     return typeof value === 'string' && value !== '';
 }
@@ -37,7 +44,8 @@ function checkHelpFields(name, command) {
 // if an action name is invalid or used twice;
 // if an action is not { modOnly: boolean, run: function }; if its help fields are missing or invalid
 // (usage, description, examples, and the optional query);
-// or if portal is not a function.
+// if portal is not a function;
+// or if availableWhenOff is present and is not a list of "GET /path" or "POST /path" strings.
 export function buildRegistry(list) {
     const features = Object.create(null);
     const actions = Object.create(null);
@@ -71,6 +79,10 @@ export function buildRegistry(list) {
 
         if (feature.portal !== undefined && typeof feature.portal !== 'function') {
             throw new Error(`Feature "${feature.id}" portal must be a function.`);
+        }
+        const routes = feature.availableWhenOff;
+        if (routes !== undefined && !isRouteList(routes)) {
+            throw new Error(`Feature "${feature.id}" availableWhenOff must be a list of "GET /path" or "POST /path" strings.`);
         }
     }
     return { features, actions };

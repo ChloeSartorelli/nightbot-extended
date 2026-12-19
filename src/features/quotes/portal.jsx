@@ -13,7 +13,7 @@ import {
     table,
 } from '../../portal/pages/layout.jsx';
 import { confirmOpener, simpleConfirmDialog } from '../../portal/pages/confirm-dialog.jsx';
-import { featureHelpLinks } from '../../portal/pages/feature-help.jsx';
+import { featureHelpLinks, featureOffBanner } from '../../portal/pages/feature-help.jsx';
 import { NotFoundError } from '../../portal/errors.js';
 import { setFlash } from '../../portal/flash.js';
 import { readForm } from '../../portal/http.js';
@@ -124,41 +124,48 @@ const rowInputId = (num) => `quote-text-${num}`;
 
 const rowUrl = (base, num, suffix, state) => listUrl(`${base}/${num}/${suffix}`, state);
 
-// A row of the list. The Edit link opens the edit page. htmx swaps in the edit row instead.
-function quoteRow(base, quote, state) {
+// The Edit and Delete buttons of a row. The Edit link opens the edit page. htmx swaps in the edit row instead.
+function quoteActions(base, quote, state) {
     const num = quote.num;
     const context = `quote ${num}`;
     const dialogId = `delete-quote-${num}`;
     return (
+        <td class="actions">
+            <a
+                href={rowUrl(base, num, 'edit', state)}
+                class="button secondary small"
+                data-edit-link
+                hx-get={rowUrl(base, num, 'edit-row', state)}
+                hx-target="closest tr" hx-select="[data-inline-row]"
+                hx-swap="outerHTML"
+            >Edit{rowContext(context)}</a>{' '}
+            {confirmOpener({ dialogId, label: 'Delete', context, class: 'secondary' })}
+            {simpleConfirmDialog({
+                dialogId,
+                heading: `Delete quote #${num}?`,
+                action: `${base}/${num}/delete`,
+                submitLabel: 'Delete',
+                fields: stateFields(state),
+                children: (
+                    <>
+                        <p class="wrap">{quote.text}</p>
+                        <p>This cannot be undone.</p>
+                    </>
+                ),
+            })}
+        </td>
+    );
+}
+
+// A row of the list. While Quotes is off (`isOn` is false), the row has no Edit or Delete.
+function quoteRow(base, quote, state, isOn) {
+    return (
         <tr data-inline-row>
-            <td>{num}</td>
+            <td>{quote.num}</td>
             <td class="wrap">{quote.text}</td>
             <td>{quote.addedBy}</td>
             <td>{quote.createdAt.slice(0, 10)}</td>
-            <td class="actions">
-                <a
-                    href={rowUrl(base, num, 'edit', state)}
-                    class="button secondary small"
-                    data-edit-link
-                    hx-get={rowUrl(base, num, 'edit-row', state)}
-                    hx-target="closest tr" hx-select="[data-inline-row]"
-                    hx-swap="outerHTML"
-                >Edit{rowContext(context)}</a>{' '}
-                {confirmOpener({ dialogId, label: 'Delete', context, class: 'secondary' })}
-                {simpleConfirmDialog({
-                    dialogId,
-                    heading: `Delete quote #${num}?`,
-                    action: `${base}/${num}/delete`,
-                    submitLabel: 'Delete',
-                    fields: stateFields(state),
-                    children: (
-                        <>
-                            <p class="wrap">{quote.text}</p>
-                            <p>This cannot be undone.</p>
-                        </>
-                    ),
-                })}
-            </td>
+            {isOn ? quoteActions(base, quote, state) : null}
         </tr>
     );
 }
@@ -219,18 +226,21 @@ async function showList(c, { errors = [], text = '', status = 200 } = {}) {
     const state = readListState(queryParams(c));
     const { quotes, hasPrevious, hasNext } = await listQuotes(c.env.DB, community.id, state);
 
-    const rows = quotes.map((quote) => quoteRow(base, quote, state));
+    const isOn = c.get('featureIsOn');
+    const rows = quotes.map((quote) => quoteRow(base, quote, state, isOn));
     const previous = hasPrevious ? <a href={listUrl(base, { ...state, page: state.page - 1 })}>Previous</a> : null;
     const next = hasNext ? <a href={listUrl(base, { ...state, page: state.page + 1 })}>Next</a> : null;
 
+    const headings = ['#', 'Quote', 'Added by', 'Date'];
     const list = quotes.length > 0
-        ? table(['#', 'Quote', 'Added by', 'Date', ACTIONS_HEADER], rows)
+        ? table(isOn ? [...headings, ACTIONS_HEADER] : headings, rows)
         : <p class="muted">{state.search !== '' ? 'No quotes match your search.' : 'No quotes yet.'}</p>;
 
     return page(c, `Quotes in ${community.name}`, (
         <>
             {quotesCrumbs(c, 'Quotes')}
             <h1>Quotes in {community.name}</h1>
+            {isOn ? null : featureOffBanner(c, c.get('feature'), 'You can still read the quotes.')}
             <p>{featureHelpLinks(community.id, c.get('feature'))}</p>
             <Form class="search" role="search" method="get" action={base}>
                 <input name="q" value={state.search} maxlength={MAX_SEARCH_LENGTH} aria-label="Search quotes" />
@@ -239,12 +249,16 @@ async function showList(c, { errors = [], text = '', status = 200 } = {}) {
             </Form>
             {list}
             <p class="pager">{previous} {next}</p>
-            <h2>Add a quote</h2>
-            <Form class="stacked wide" method="post" action={`${base}/add`}>
-                {errorSummary(errors)}
-                {textField(errors, text)}
-                <button type="submit">Add</button>
-            </Form>
+            {isOn ? (
+                <>
+                    <h2>Add a quote</h2>
+                    <Form class="stacked wide" method="post" action={`${base}/add`}>
+                        {errorSummary(errors)}
+                        {textField(errors, text)}
+                        <button type="submit">Add</button>
+                    </Form>
+                </>
+            ) : null}
         </>
     ), status);
 }
@@ -280,7 +294,7 @@ async function showEdit(c, state, { errors = [], text, status = 200 } = {}) {
 // The row of one quote, for htmx. The state is in the query string.
 async function showRow(c) {
     const { quote } = await loadQuote(c);
-    return c.html(quoteRow(baseUrl(c), quote, readListState(queryParams(c))));
+    return c.html(quoteRow(baseUrl(c), quote, readListState(queryParams(c)), true));
 }
 
 async function showEditRow(c) {
@@ -319,7 +333,7 @@ async function inlineEditResponse(c, num, state, result, text) {
     }
     return c.html((
         <>
-            {quoteRow(base, quote, state)}
+            {quoteRow(base, quote, state, true)}
             {flashOutOfBand('success', `Quote #${num} saved.`)}
         </>
     ));

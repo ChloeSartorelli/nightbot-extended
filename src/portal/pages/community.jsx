@@ -35,7 +35,7 @@ export async function showCommunity(c) {
     const enabledIds = await listEnabledFeatureIds(c.env.DB, community.id);
     const canManage = can(c.get('access'), 'manageFeatures', { communityId: community.id });
 
-    // Every feature gets Setup and Usage links. Only an enabled feature with portal pages gets Manage.
+    // Every feature gets Setup and Usage links. A feature with portal pages gets Manage, even while it is off.
     const rows = features.map((feature) => {
         const enabled = enabledIds.has(feature.id);
         const checkboxId = `feature-${feature.id}`;
@@ -45,7 +45,7 @@ export async function showCommunity(c) {
                 <td><input id={checkboxId} type="checkbox" name="feature" value={feature.id} checked={enabled} disabled={!canManage} /></td>
                 <td>
                     <div class="link-buttons">
-                        {enabled && feature.portal
+                        {feature.portal
                             ? <a class="button secondary small" href={`/c/${community.id}/${feature.id}`}>Manage{rowContext(feature.label)}</a>
                             : null}
                         <a class="button secondary small" href={featureSetupUrl(community.id, feature.id)}>Setup{rowContext(feature.label)}</a>

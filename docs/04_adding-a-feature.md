@@ -47,13 +47,16 @@ A feature module is the default export of its folder's `index.js`. Its fields:
     - `usage`: required. The usage line, such as `'!quote [number or text]'`.
     - `description`: required. What the command does, in a short paragraph.
     - `examples`: required. A list of `{ input, reply }` strings. It can be empty.
-- `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` gets Setup and Usage buttons in the Features table, but no Manage button.
+- `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` gets Setup and Usage buttons in the Features table, but no Manage button. A feature with `portal` always gets a Manage link, even when the feature is off.
+- `availableWhenOff`: optional. A list of extra routes that still work while the feature is off. Each is a string `'METHOD /path'`, with the path relative to the feature's app, such as `'POST /remove'`. HEAD counts as GET. Do not list `'GET /'`, because the main page always opens while the feature is off.
 
 The Worker does not start if two features use the same id or command name. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
 
 The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them. A feature with portal pages must also show `breadcrumbs` and `featureHelpLinks` on its main page. See [Portal pages](#portal-pages).
 
-A new feature starts off in every community. The portal returns a 404 for its pages while it is off, and `src/bot.js` replies that the feature is not enabled. A command must not check whether its feature is on.
+A new feature starts off in every community. While it is off, the portal opens only the feature's main page (`GET /`) and the routes in `availableWhenOff`. Every other route is a 404. `src/bot.js` replies that the feature is not enabled. A command must not check whether its feature is on.
+
+The main page must be read-only while the feature is off: no forms or controls that change data, except forms that post to a route in `availableWhenOff`. It must check `c.get('featureIsOn')`, and while the feature is off, show `featureOffBanner` (see the helpers below).
 
 ## Portal pages
 
@@ -63,7 +66,7 @@ Before your routes run, the portal has already checked these things. Do not repe
 
 - The user is signed in.
 - The user can edit that community. A community the user cannot open is a 404 and never reaches your routes.
-- The feature is turned on for that community.
+- The feature is turned on for that community, unless the route is the main page (`GET /`) or is in `availableWhenOff`. Those routes also run while it is off.
 - A POST comes from the portal's own origin.
 
 In a handler, `c` gives you:
@@ -72,11 +75,13 @@ In a handler, `c` gives you:
 - `c.get('user')` is the signed-in user, with `id` and `displayName`.
 - `c.get('access')` is `{ userId, isOwner, roles }`. See `src/portal/permissions.js`.
 - `c.get('feature')` is your feature's definition.
+- `c.get('featureIsOn')` is `true` when the feature is on for the community. It is `false` on the main page and on `availableWhenOff` routes while the feature is off.
 - `c.env.DB` is the D1 database. `c.env` has the other bindings.
 
 Helpers and errors:
 
 - `featureHelpLinks(communityId, feature)` in `src/portal/pages/feature-help.jsx`: returns the links "Set up in Nightbot" and "Usage in chat", for the feature's main page (the `'/'` route). Put them under the heading.
+- `featureOffBanner(c, feature, note)` in `src/portal/pages/feature-help.jsx`: returns the banner that says the feature is off. Show it only while `c.get('featureIsOn')` is false, directly under the heading. `note` is optional text that says what the page still lets people do. Pass it only when that is true for the person who sees the page.
 - `breadcrumbs(items)` in `src/portal/pages/layout.jsx`: the trail above the heading. `items` is a list of `{ text, href }`, and the last item is the current page, so it has no link. The main page of a feature shows the community (with a link to its page), then the feature. See the example below.
 - `page` and `notFoundPage` are in `src/portal/pages/layout.jsx`. So are the field error helpers (`fieldError`, `errorSummary`, `fieldErrorMessage`, `fieldAttributes`) and `Form`.
 - `setFlash(c, 'success' | 'error', text)` in `src/portal/flash.js`: call it before a redirect after a successful POST. A POST that renders a page and does not redirect calls `flashNow` instead. A POST that htmx sends and that returns part of a page, such as a table row, adds `flashOutOfBand(type, text)` (from `layout.jsx`) to the response. It puts the message in the flash region of the page. Every POST ends with one of these: a success message (`setFlash`, `flashNow`, or `flashOutOfBand`), a field error, or an error flash.
@@ -114,17 +119,19 @@ Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`,
 
    ```jsx
    import { breadcrumbs, page } from '../../portal/pages/layout.jsx';
-   import { featureHelpLinks } from '../../portal/pages/feature-help.jsx';
+   import { featureHelpLinks, featureOffBanner } from '../../portal/pages/feature-help.jsx';
 
    // The portal mounts these routes at /c/:community/hello.
    export function portal(app) {
        app.get('/', (c) => {
            const community = c.get('community');
+           const feature = c.get('feature');
            return page(c, 'Hello', (
                <>
                    {breadcrumbs([{ text: community.name, href: `/c/${community.id}` }, { text: 'Hello' }])}
                    <h1>Hello from {community.name}</h1>
-                   <p>{featureHelpLinks(community.id, c.get('feature'))}</p>
+                   {c.get('featureIsOn') ? null : featureOffBanner(c, feature)}
+                   <p>{featureHelpLinks(community.id, feature)}</p>
                </>
            ));
        });

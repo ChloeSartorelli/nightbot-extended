@@ -1,5 +1,6 @@
 // The setup and usage pages of a feature. They are built from the feature's `commands`.
 // They open when the feature is off, so people can set up Nightbot before they turn it on.
+// It also exports helpers for a feature's main page: `featureHelpLinks` and `featureOffBanner`.
 import { breadcrumbs, page, rowContext, table } from './layout.jsx';
 import { NotFoundError } from '../errors.js';
 import { isFeatureEnabled } from '../../features/settings.js';
@@ -37,26 +38,25 @@ function findFeature(c) {
     return features[id];
 }
 
-// A banner for the top of the page when the feature is off for this community.
-function offBanner(c, feature, isOn) {
-    if (isOn) {
-        return null;
-    }
+// A banner that says the feature is off for this community. Put it directly under the heading.
+// The optional note says what the page still lets people do.
+export function featureOffBanner(c, feature, note) {
     return (
         <p class="banner">
             {feature.label} is off for this community. An admin or system owner can turn it on from the{' '}
             <a href={`/c/${c.get('community').id}`}>community page</a>.
+            {note ? <>{' '}{note}</> : null}
         </p>
     );
 }
 
-// The breadcrumb above the heading. The feature links to its main page only when that page exists:
-// the feature is on and has portal pages.
-function helpBreadcrumbs(c, feature, isOn, current) {
+// The breadcrumb above the heading. The feature links to its main page when it has portal pages.
+// The main page opens even when the feature is off.
+function helpBreadcrumbs(c, feature, current) {
     const community = c.get('community');
     return breadcrumbs([
         { text: community.name, href: `/c/${community.id}` },
-        { text: feature.label, href: isOn && feature.portal ? `/c/${community.id}/${feature.id}` : undefined },
+        { text: feature.label, href: feature.portal ? `/c/${community.id}/${feature.id}` : undefined },
         { text: current },
     ]);
 }
@@ -83,8 +83,8 @@ function commandList(feature) {
 export async function showFeatureSetup(c) {
     const feature = findFeature(c);
     const isOn = await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id);
-    const banner = offBanner(c, feature, isOn);
-    const crumbs = helpBreadcrumbs(c, feature, isOn, 'Set up in Nightbot');
+    const banner = isOn ? null : featureOffBanner(c, feature);
+    const crumbs = helpBreadcrumbs(c, feature, 'Set up in Nightbot');
     const title = `Set up ${feature.label} in Nightbot`;
     const commands = commandList(feature).map(([name, command]) => nightbotSettings(name, command));
     if (commands.length === 0) {
@@ -143,7 +143,7 @@ export async function showFeatureSetup(c) {
 export async function showFeatureUsage(c) {
     const feature = findFeature(c);
     const isOn = await isFeatureEnabled(c.env.DB, c.get('community').id, feature.id);
-    const banner = offBanner(c, feature, isOn);
+    const banner = isOn ? null : featureOffBanner(c, feature);
     const title = `${feature.label} usage in chat`;
     const takesInput = commandList(feature).some(([, command]) => command.query);
     const sections = commandList(feature).map(([, command]) => {
@@ -164,7 +164,7 @@ export async function showFeatureUsage(c) {
     });
     return page(c, title, (
         <>
-            {helpBreadcrumbs(c, feature, isOn, 'Usage in chat')}
+            {helpBreadcrumbs(c, feature, 'Usage in chat')}
             <h1>{title}</h1>
             {banner}
             {sections.length > 0
