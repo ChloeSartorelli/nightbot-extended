@@ -17,7 +17,7 @@ Nightbot's docs do not confirm some of these points. Check them once after setup
 9. Make a `urlfetch` fail on purpose. For example, temporarily use a wrong secret in `!botapi`. Check that Nightbot's error reply in chat does not show the URL. Then put the right secret back.
 10. If you turned on the "Block non-Nightbot" rule ([setup step k](00_setup.md#k-security-rules)), check that `!quote` still works.
 11. In a private browser window, sign in with a login that has no account and no invite. Check that you are refused, with a page that says you need an invite. Check that Users does not list a new user.
-12. Open your Account page and add your second login (Twitch or Discord). Sign out, then sign in with the new login. Check that you get the same account. Then try to unlink one login. Check that the last login has no Unlink button.
+12. Open `/account/link/twitch` from a page on another site. Check that it is refused with a message on the Account page. Then add your second login (Twitch or Discord) with the button on the Account page. Sign out, then sign in with the new login. Check that you get the same account. Then try to unlink one login. Check that the last login has no Unlink button.
 13. Check that the header shows one chip for each name. Check that the provider and ID show when you hover over a chip, when you tab to it, and when you tap it. Check that Escape hides them, and that a chip in a table still shows them in full.
 14. Check that, after you deleted the `OWNER_IDS` secret ([setup step i](00_setup.md#i-make-yourself-the-first-system-owner)), the "OWNER_IDS is no longer needed" banner is gone.
 15. Check the name refresh:

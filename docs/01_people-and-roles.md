@@ -30,7 +30,7 @@ The portal shows one chip for each distinct name a person has. The mark on a chi
 
 Everyone who is signed in has an Account page (the link is in the header). It lists their logins. Use it to:
 
-- Add a login. Press "Add Twitch login" or "Add Discord login". You sign in with that provider, and the login is added to your account. If that login already belongs to another user, it is refused.
+- Add a login. Press "Add Twitch login" or "Add Discord login". You sign in with that provider, and the login is added to your account. If that login already belongs to another user, it is refused. You must use the buttons on the Account page. A link from another site, an email, or a bookmark is refused.
 - Unlink a login. You can only unlink your own, and only when you have more than one.
 
 So a person who has an account through Twitch can add their Discord login, and then sign in with either one. If a person with an account signs in with a new, unlinked login, they are refused. They need to sign in with the old login and add the new one from the Account page.

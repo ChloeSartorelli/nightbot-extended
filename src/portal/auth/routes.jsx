@@ -2,6 +2,7 @@
 // Sign-in is by invite only. See signIn() for who gets in.
 import * as oauth from 'oauth4webapi';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import { isFromPortal } from './fetch-site.js';
 import { fetchProfile, getProvider, tokenRequestOptions } from './providers.js';
 import { TOKEN_PATTERN } from '../../crypto.js';
 import {
@@ -54,9 +55,12 @@ export function startLogin(c) {
 // GET /account/link/:provider
 // Starts a sign-in that adds a login to the signed-in user. This is a GET and not a POST,
 // because Chrome applies form-action 'self' to the redirect after a POST, and blocks it.
-// So another site can start this flow. The provider asks the person again (see linkParameters
-// in providers.js), so the flow cannot finish without them.
+// Another site could link to this route, so the route refuses a request that isFromPortal() rejects.
+// The provider also asks the person again (see linkParameters in providers.js).
 export function startLink(c) {
+    if (!isFromPortal(c)) {
+        return redirectWithError(c, '/account', 'Use the buttons on this page to add a login.');
+    }
     return beginOAuth(c, { invite: null, linkUserId: c.get('user').id });
 }
 

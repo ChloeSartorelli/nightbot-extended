@@ -11,6 +11,9 @@ import { addLoginRow, makeUser } from '../../helpers/users.js';
 import { TOKEN_URLS, PROFILE_URLS, mockProviders } from '../../helpers/provider-api.js';
 
 const portal = createPortal();
+const FROM_PORTAL = { 'Sec-Fetch-Site': 'same-origin' };
+// The browser sends this on the redirect from the provider back to the portal.
+const FROM_PROVIDER = { 'Sec-Fetch-Site': 'cross-site' };
 
 // The login data that a start request put into the cookie. `cookie` is "name=value".
 function readSaved(cookie) {
@@ -26,14 +29,14 @@ async function begin(env, provider, query = '') {
     return { response, setCookie, cookie, location, state: location.searchParams.get('state') };
 }
 
-async function callback(env, provider, { code = 'code-123', state, cookie }) {
+async function callback(env, provider, { code = 'code-123', state, cookie, headers }) {
     const query = new URLSearchParams({ ...(code ? { code } : {}), ...(state ? { state } : {}) });
-    return callbackAt(env, `/callback/${provider}?${query}`, cookie);
+    return callbackAt(env, `/callback/${provider}?${query}`, cookie, headers);
 }
 
 // Returns the Response with its body unread.
-function callbackAt(env, path, cookie) {
-    const headers = cookie ? { Cookie: cookie } : {};
+function callbackAt(env, path, cookie, extraHeaders = {}) {
+    const headers = { ...(cookie ? { Cookie: cookie } : {}), ...extraHeaders };
     return portal.fetch(new Request(`${ADMIN_ORIGIN}${path}`, { headers }), env);
 }
 
@@ -118,9 +121,9 @@ function sessionTokenFrom(response) {
 }
 
 // Signs in through the whole flow. Returns the callback Response.
-async function signInWith(env, provider, { invite } = {}) {
+async function signInWith(env, provider, { invite, headers } = {}) {
     const { cookie, state } = await begin(env, provider, invite ? `?invite=${invite}` : '');
-    return callback(env, provider, { state, cookie });
+    return callback(env, provider, { state, cookie, headers });
 }
 
 test('a Twitch login for the listed first owner creates a user and a session, and sends the right requests', async () => {
@@ -240,6 +243,22 @@ test('a new login with a valid invite creates a user, adds the login, and accept
     expect((await loadAccess(env.DB, user.id)).roles.get('a')).toBe('editor');
     expect((await loadAccess(env.DB, user.id)).isOwner).toBe(false);
     expect(await inviteState(env.DB, hash)).toBe('used');
+});
+
+test('the callback accepts a cross-site request, for a sign-in and for an invite sign-in', async () => {
+    const env = makePortalEnv({ OWNER_IDS: 'twitch:11785491' });
+    mockProviders();
+    const normal = await signInWith(env, 'twitch', { headers: FROM_PROVIDER });
+    expect(normal.status).toBe(303);
+    expect(normal.headers.getSetCookie().some((line) => line.startsWith('__Host-session='))).toBe(true);
+
+    await createCommunity(env.DB, 'a');
+    const creator = await makeUser(env.DB, 'twitch', '1', 'Creator');
+    const { token } = await insertInvite(env.DB, { role: 'editor', communityId: 'a', createdBy: creator.id });
+    mockProviders({ twitch: { profile: { json: { data: [{ id: '555', display_name: 'Newcomer' }] } } } });
+    const invited = await signInWith(env, 'twitch', { invite: token, headers: FROM_PROVIDER });
+    expect(invited.status).toBe(303);
+    expect((await loadAccess(env.DB, (await getSessionUser(env.DB, sessionTokenFrom(invited))).id)).roles.get('a')).toBe('editor');
 });
 
 test('a new login with an owner invite creates an owner', async () => {
@@ -387,7 +406,7 @@ test('a successful login deletes expired sessions', async () => {
 // Adding a login to an account.
 
 async function beginLink(env, provider, sessionCookie) {
-    const { response } = await get(env, `/account/link/${provider}`, { cookie: sessionCookie });
+    const { response } = await get(env, `/account/link/${provider}`, { cookie: sessionCookie, headers: FROM_PORTAL });
     const location = response.headers.get('Location');
     const oauthCookie = response.headers.getSetCookie()[0]?.split(';')[0];
     return { response, oauthCookie, state: location ? new URL(location).searchParams.get('state') : null };
@@ -396,7 +415,7 @@ async function beginLink(env, provider, sessionCookie) {
 test('starting a link with an unknown provider is a 404', async () => {
     const env = makePortalEnv();
     const { cookie } = await signIn(env, {});
-    const { response } = await get(env, '/account/link/github', { cookie });
+    const { response } = await get(env, '/account/link/github', { cookie, headers: FROM_PORTAL });
     expect(response.status).toBe(404);
 });
 
@@ -406,6 +425,34 @@ test('starting a link needs a signed-in user', async () => {
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe('/');
     expect(response.headers.getSetCookie().length).toBe(0);
+});
+
+test.each([
+    ['no Sec-Fetch-Site header', {}],
+    ['another site', { 'Sec-Fetch-Site': 'cross-site' }],
+    ['a sibling site', { 'Sec-Fetch-Site': 'same-site' }],
+    ['an address typed in the browser', { 'Sec-Fetch-Site': 'none' }],
+    ['a portal Referer without Sec-Fetch-Site', { Referer: `${ADMIN_ORIGIN}/account` }],
+])('starting a link is refused for %s, with an error on the account page', async (_name, headers) => {
+    const env = makePortalEnv();
+    const { cookie } = await signIn(env, { provider: 'discord' });
+    const { response } = await get(env, '/account/link/twitch', { cookie, headers });
+    expect(response.status).toBe(303);
+    expect(response.headers.getSetCookie().some((line) => line.startsWith('__Host-oauth='))).toBe(false);
+    await expectErrorRedirect(env, cookie, { response }, '/account', 'Use the buttons on this page to add a login.');
+});
+
+test('the sign-in start and the invite sign-in start work without Sec-Fetch-Site', async () => {
+    const env = makePortalEnv();
+    const { response } = await get(env, '/login/twitch');
+    expect(response.status).toBe(302);
+    expect(response.headers.get('Location').startsWith('https://id.twitch.tv/oauth2/authorize')).toBe(true);
+    expect(response.headers.getSetCookie().some((line) => line.startsWith('__Host-oauth='))).toBe(true);
+
+    const invite = await get(env, `/login/discord?invite=${'a'.repeat(43)}`);
+    expect(invite.response.status).toBe(302);
+    expect(invite.response.headers.get('Location').startsWith('https://discord.com/')).toBe(true);
+    expect(invite.response.headers.getSetCookie().some((line) => line.startsWith('__Host-oauth='))).toBe(true);
 });
 
 test('starting a link stores the user in the login cookie and goes to the provider', async () => {
@@ -431,11 +478,11 @@ test('a normal login start stores no link user and sends no extra authorize para
 test('starting a link makes the provider ask the person again', async () => {
     const env = makePortalEnv();
     const { cookie } = await signIn(env, { provider: 'discord' });
-    const twitch = await get(env, '/account/link/twitch', { cookie });
+    const twitch = await get(env, '/account/link/twitch', { cookie, headers: FROM_PORTAL });
     expect(new URL(twitch.response.headers.get('Location')).searchParams.get('force_verify')).toBe('true');
 
     const other = await signIn(env, { provider: 'twitch' });
-    const discord = await get(env, '/account/link/discord', { cookie: other.cookie });
+    const discord = await get(env, '/account/link/discord', { cookie: other.cookie, headers: FROM_PORTAL });
     expect(new URL(discord.response.headers.get('Location')).searchParams.get('prompt')).toBe('consent');
 });
 

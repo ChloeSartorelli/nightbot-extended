@@ -13,7 +13,7 @@ A Cloudflare Worker with D1. Nightbot calls it for chat commands, and a small po
 - Real deploy values (database ID, hostnames, `OWNER_IDS`) never go in git. They come from build variables or `.env.deploy` through `scripts/write-deploy-config.js`, or from Worker secrets.
 - The bot URL contains the community secret. Never log a request URL, path, or query. This includes Hono's `logger()` and any other middleware that logs them. Keep invocation logs off in `wrangler.jsonc`.
 - The WAF rule in [docs/00_setup.md](docs/00_setup.md#k-security-rules) (step k) needs the secret length (`SECRET_LENGTH` in `src/crypto.js`). If you change the length, change the rule too.
-- Every portal request that is not GET, HEAD, or OPTIONS must pass the Origin check in `src/portal/index.js`. Only POST changes data, except the OAuth GET routes, which rely on the state cookie and PKCE.
+- Every portal request that is not GET, HEAD, or OPTIONS must pass the Origin check in `src/portal/index.js`. Only POST changes data, except the OAuth GET routes, which rely on the state cookie and PKCE. A GET route that starts a grant for a signed-in user also needs a `Sec-Fetch-Site` check (see [Rules for all code](docs/04_adding-a-feature.md#rules-for-all-code)).
 - `src/portal/permissions.js` decides portal access to communities, people, owners, users, and feature settings. A user's own account and invite accept do not use it. Check permissions before each read or write.
 - Prefer a well-maintained library to hand-written code where one fits the job.
 - A chat reply must never repeat text that a viewer typed. A viewer could use it to make the bot say anything.
