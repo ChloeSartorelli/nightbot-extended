@@ -1,9 +1,9 @@
 # nightbot-api
 
-A small Cloudflare Worker with two jobs. First, Nightbot calls it with `$(urlfetch ...)` to store and fetch quotes in a Cloudflare D1 database. Second, it serves a web portal where people sign in with Twitch or Discord to manage communities and who can edit them. Each community has its own secret and its own quotes. To add more commands, see [Adding a feature](docs/04_adding-a-feature.md).
+A small Cloudflare Worker with two jobs. First, Nightbot calls it with `$(urlfetch ...)` to run feature commands, such as quotes and clips, with data in a Cloudflare D1 database. Second, it serves a web portal where people sign in with Twitch or Discord to manage communities and who can edit them. Each community has its own secret and its own data. To add more commands, see [Adding a feature](docs/04_adding-a-feature.md).
 
 ```
-src/index.js      Worker entry. Sends portal requests to the portal and all other requests to the bot, and runs the cron job.
+src/index.js      Worker entry. Sends portal requests to the portal and all other requests to the bot, and runs the cron jobs.
 src/bot.js        Chat API: secret lookup, moderator check, reply cap
 src/features/     One folder per feature (chat commands, portal pages, and SQL), plus the registry
 src/portal/       The portal: auth/ (sign-in), store/ (SQL and rules), pages/ (one file per set of pages)
@@ -38,18 +38,21 @@ There's also a web portal where communities and features can be managed, includi
 ### Portal
 
 - System owners create communities. A community's secret is shown once, when the community is created or its secret is rotated. Only a hash is stored. For who can rotate a secret, see [People and roles](docs/01_people-and-roles.md).
-- A community can have one Twitch channel, and each Twitch channel can belong to one community only. Who can set it is in [People and roles](docs/01_people-and-roles.md).
+- A community can have one Twitch channel, and each Twitch channel can belong to one community only. Who can set it, and who can connect or remove the Twitch account for clips, is in [People and roles](docs/01_people-and-roles.md).
 - Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors and admins, and system owners.
-- All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands stop working until it is turned on again. Its main portal page, Setup page, and Usage page still open, but the main page is read-only. Its other portal pages stop working. A feature can list some of them as still available.
+- All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands stop working until it is turned on again. While a feature is off, its main page, Setup page, and Usage page still open, and the main page is read-only. Its other pages stop working, except any that the feature lists as available while off (for example, Remove account on the Clips page).
+- The Clips feature adds `!clip [name]`. It makes a Twitch clip of the community's Twitch channel and replies with the link. A community connects one Twitch account to make its clips. The portal stores that account's tokens encrypted with the `TOKEN_ENCRYPTION_KEY` secret ([setup step g](docs/00_setup.md#g-set-the-secrets)). For the buttons on the Clips page, see [People and roles](docs/01_people-and-roles.md#clips).
 - People sign in with Twitch or Discord. The portal stores their provider IDs and display names, never a password.
   - Sign-in is by invite only. See [People and roles](docs/01_people-and-roles.md).
   - One person is one user, with one or more logins (a Twitch account, a Discord account, or both). A person can add a second login on their account page.
-- A cron trigger runs the name refresh every hour. It updates the names of due logins and of community Twitch channels. Discord names are refreshed only if you set the optional bot token.
+- Two hourly cron runs do the background work: the name refresh and the clip maintenance. See `triggers.crons` in `wrangler.jsonc`.
+- The name refresh updates the names of due logins and of community Twitch channels. Discord names are refreshed only if you set the optional bot token.
   - A login is due when it was never checked, or was last checked 24 hours or more ago. Each login is therefore checked about once a day, within the limits below. A login also counts as checked when its name comes from the provider at sign-in, or when the login is added.
   - Each run checks up to `TWITCH_USER_REQUESTS` x `TWITCH_IDS_PER_REQUEST` Twitch IDs (logins and channels together). These constants are at the top of `src/refresh-names.js`. The comment above them shows that one run stays within `SUBREQUEST_LIMIT` (in `src/limits.js`).
   - Each run checks up to `DISCORD_LOOKUPS_PER_RUN` Discord logins.
   - Each run checks up to `MAX_CHANNELS_PER_RUN` community channels (in `src/limits.js`). It renames the channels whose names changed on Twitch.
-- When the number of channels nears its limit, the run logs a warning and system owners see a banner. See [If a capacity banner shows](docs/03_maintenance.md#if-a-capacity-banner-shows).
+- The clip maintenance deletes clip records that are `CLIP_RETENTION_HOURS` hours old or more (in `src/features/clip/store.js`). It also checks the Twitch token of each community that connected an account, because Twitch requires an hourly check. It checks up to `CLIP_ACCOUNTS_PER_RUN` accounts a run (in `src/limits.js`).
+- When a count nears its limit, the run logs a warning and system owners see a banner. See [If a capacity banner shows](docs/03_maintenance.md#if-a-capacity-banner-shows).
 
 ## Docs
 

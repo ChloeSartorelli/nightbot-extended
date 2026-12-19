@@ -7,6 +7,9 @@ import { makeUser } from './users.js';
 
 const defaultPortal = createPortal();
 
+// 32 bytes as base64. A test key only.
+export const TEST_ENCRYPTION_KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
+
 export const ADMIN_ORIGIN = 'https://admin.example.com';
 
 export function makePortalEnv(overrides = {}) {
@@ -19,6 +22,7 @@ export function makePortalEnv(overrides = {}) {
         TWITCH_CLIENT_SECRET: 'twitch-client-secret',
         DISCORD_CLIENT_ID: 'discord-client',
         DISCORD_CLIENT_SECRET: 'discord-client-secret',
+        TOKEN_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
         ...overrides,
     };
 }

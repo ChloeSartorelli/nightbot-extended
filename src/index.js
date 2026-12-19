@@ -2,6 +2,11 @@ import { createBot } from './bot.js';
 import { handlePortalRequest } from './portal/index.js';
 import { actions } from './features/index.js';
 import { refreshNames } from './refresh-names.js';
+import { runClipMaintenance } from './features/clip/maintenance.js';
+
+// The cron schedules. They must match `triggers.crons` in wrangler.jsonc.
+export const NAME_REFRESH_CRON = '17 * * * *';
+export const CLIP_MAINTENANCE_CRON = '47 * * * *';
 
 const bot = createBot(actions);
 
@@ -14,8 +19,13 @@ export default {
         return bot.fetch(request, env);
     },
 
-    // Cloudflare calls this on the cron trigger in wrangler.jsonc.
     async scheduled(controller, env, ctx) {
-        ctx.waitUntil(refreshNames(env));
+        if (controller.cron === NAME_REFRESH_CRON) {
+            ctx.waitUntil(refreshNames(env));
+        } else if (controller.cron === CLIP_MAINTENANCE_CRON) {
+            ctx.waitUntil(runClipMaintenance(env));
+        } else {
+            console.error('Unknown cron trigger', { cron: controller.cron });
+        }
     },
 };

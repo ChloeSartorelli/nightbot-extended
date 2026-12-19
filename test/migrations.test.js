@@ -262,3 +262,43 @@ test('communities: the Twitch channel ID and name are both set or both empty', a
     await set('10', 'Name');
     await set(null, null);
 });
+
+test('clip_settings: duration must be 5 to 60 and defaults to 30', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    const insert = (duration) => db.prepare('INSERT INTO clip_settings (community_id, duration) VALUES (?, ?)').bind('a', duration).run();
+    await expect(insert(4)).rejects.toThrow(/CHECK constraint failed/);
+    await expect(insert(61)).rejects.toThrow(/CHECK constraint failed/);
+    await db.prepare("INSERT INTO clip_settings (community_id) VALUES ('a')").run();
+    expect(await db.prepare("SELECT duration FROM clip_settings WHERE community_id = 'a'").first('duration')).toBe(30);
+});
+
+test('clip_settings: viewer_titles must be 0 or 1 and defaults to 1', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await expect(db.prepare("INSERT INTO clip_settings (community_id, viewer_titles) VALUES ('a', 2)").run()).rejects.toThrow(/CHECK constraint failed/);
+    await db.prepare("INSERT INTO clip_settings (community_id) VALUES ('a')").run();
+    expect(await db.prepare("SELECT viewer_titles FROM clip_settings WHERE community_id = 'a'").first('viewer_titles')).toBe(1);
+});
+
+test('clip_settings: token_problem must be token or forbidden', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await expect(db.prepare("INSERT INTO clip_settings (community_id, token_problem) VALUES ('a', 'other')").run()).rejects.toThrow(/CHECK constraint failed/);
+});
+
+test('clips: a duplicate (community, clip) is rejected, and deleting the community deletes its clips and settings', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    await db.prepare("INSERT INTO clip_settings (community_id) VALUES ('a')").run();
+    const insert = () => db.prepare("INSERT INTO clips (community_id, clip_id) VALUES ('a', 'x')").run();
+    await insert();
+    await expect(insert()).rejects.toThrow(/UNIQUE constraint failed: clips\.community_id, clips\.clip_id/);
+    await db.prepare("DELETE FROM communities WHERE id = 'a'").run();
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clips').first('n')).toBe(0);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clip_settings').first('n')).toBe(0);
+});
+
+test('clips: a clip for an unknown community is rejected', async () => {
+    await expect(env.DB.prepare("INSERT INTO clips (community_id, clip_id) VALUES ('nope', 'x')").run()).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});

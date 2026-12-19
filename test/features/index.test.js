@@ -14,9 +14,10 @@ function featureWith(fields) {
     return [{ id: 'a', label: 'A', commands: { one: { ...action, ...fields } } }];
 }
 
-test('the real registry has the quotes feature and its commands', () => {
+test('the real registry has the quotes and clip features and their commands', () => {
     expect(features.quotes.id).toBe('quotes');
-    expect(Object.keys(actions).sort()).toEqual(['addquote', 'delquote', 'editquote', 'quote']);
+    expect(features.clip.id).toBe('clip');
+    expect(Object.keys(actions).sort()).toEqual(['addquote', 'clip', 'delquote', 'editquote', 'quote']);
     expect(actions.quote.run).toBe(features.quotes.commands.quote.run);
 });
 

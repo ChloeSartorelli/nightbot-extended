@@ -31,14 +31,14 @@ export async function findLogin(db, provider, providerUserId) {
     return row ? { userId: row.user_id } : null;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 // D1 allows 100 bound parameters in one statement. Two are used for the time and the provider.
 const IDS_PER_STATEMENT = 90;
 
 // A time as text in the format of the database, cut to the minute. A cron run starts a few
 // seconds into its minute. Without the cut, a login checked at 03:17:09 is not due at 03:17:05
 // the next day, and waits one more hour. With the cut, both times are 03:17:00.
-function toDatabaseTime(ms) {
+export function toDatabaseTime(ms) {
     return new Date(Math.floor(ms / 60000) * 60000).toISOString().slice(0, 19).replace('T', ' ');
 }
 

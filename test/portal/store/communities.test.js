@@ -368,6 +368,34 @@ describe('Twitch channel', () => {
         expect(await setTwitchChannel(env.DB, 'missing', { id: '10', name: 'Chan' })).toEqual({ status: 'notFound' });
     });
 
+    test('setTwitchChannel runs the extra statements in the same batch as the update', async () => {
+        await insertCommunity(env.DB, 'a');
+        await insertCommunity(env.DB, 'gone');
+        const extra = [env.DB.prepare("DELETE FROM communities WHERE id = 'gone'")];
+        expect(await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' }, extra)).toEqual({ status: 'saved' });
+        expect(await getCommunity(env.DB, 'gone')).toBe(null);
+    });
+
+    test('setTwitchChannel runs the extra statements even when the change is refused', async () => {
+        await insertCommunity(env.DB, 'a');
+        await insertCommunity(env.DB, 'b');
+        await insertCommunity(env.DB, 'gone');
+        await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' });
+        const extra = [env.DB.prepare("DELETE FROM communities WHERE id = 'gone'")];
+        expect(await setTwitchChannel(env.DB, 'b', { id: '10', name: 'Chan' }, extra)).toMatchObject({ status: 'taken' });
+        expect(await getCommunity(env.DB, 'gone')).toBe(null);
+    });
+
+    test('clearTwitchChannel runs the extra statements in the same batch as the update', async () => {
+        await insertCommunity(env.DB, 'a');
+        await insertCommunity(env.DB, 'gone');
+        await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' });
+        const extra = [env.DB.prepare("DELETE FROM communities WHERE id = 'gone'")];
+        await clearTwitchChannel(env.DB, 'a', extra);
+        expect(await getTwitchChannel(env.DB, 'a')).toBe(null);
+        expect(await getCommunity(env.DB, 'gone')).toBe(null);
+    });
+
     test('clearTwitchChannel removes the channel and lets another community take it', async () => {
         await insertCommunity(env.DB, 'a');
         await insertCommunity(env.DB, 'b');

@@ -1,6 +1,8 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, test, vi } from 'vitest';
-import worker from '../src/index.js';
+import worker, { CLIP_MAINTENANCE_CRON, NAME_REFRESH_CRON } from '../src/index.js';
+// Vite reads the file, because the workerd file system has no repo files.
+import wranglerConfig from '../wrangler.jsonc?raw';
 import { makePortalEnv } from './helpers/portal.js';
 import { SECRET, createCommunity } from './helpers/communities.js';
 import { makeUser } from './helpers/users.js';
@@ -75,6 +77,32 @@ test('the cron trigger finishes and logs an error when the database fails', asyn
     const logged = JSON.stringify(errors.mock.calls);
     expect(logged).not.toContain('bot-token-value');
     expect(logged).not.toContain('twitch-client-secret');
+});
+
+test('the cron strings match triggers.crons in wrangler.jsonc', () => {
+    expect(wranglerConfig).toContain(`"${NAME_REFRESH_CRON}"`);
+    expect(wranglerConfig).toContain(`"${CLIP_MAINTENANCE_CRON}"`);
+});
+
+test('the clip cron trigger runs the clip maintenance, and not the name refresh', async () => {
+    const env = await makeEnv();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await env.DB.prepare("INSERT INTO clips (community_id, clip_id, created_at) VALUES ('main', 'old', '2000-01-01 00:00:00')").run();
+    await makeUser(env.DB, 'twitch', '1', 'Old');
+    const ctx = createExecutionContext();
+    // No network handler: a name refresh would make a token request and fail the test.
+    await worker.scheduled({ cron: CLIP_MAINTENANCE_CRON, scheduledTime: Date.now() }, env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(JSON.parse(log.mock.calls.at(-1)[0])).toMatchObject({ task: 'clip-maintenance', deleted: 1 });
+});
+
+test('an unknown cron trigger logs an error and runs nothing', async () => {
+    const env = await makeEnv();
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = createExecutionContext();
+    await worker.scheduled({ cron: '1 * * * *', scheduledTime: Date.now() }, env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(error).toHaveBeenCalledWith('Unknown cron trigger', { cron: '1 * * * *' });
 });
 
 // The URL of a bot request holds the community secret. No console call may show it.

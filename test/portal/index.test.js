@@ -38,7 +38,7 @@ test('pages contain no inline scripts or styles', async () => {
 
 test('the security headers have the documented values', async () => {
     const { response } = await get(makePortalEnv(), '/');
-    expect(response.headers.get('Content-Security-Policy')).toBe("default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    expect(response.headers.get('Content-Security-Policy')).toBe("default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self' https://static-cdn.jtvnw.net https://clips-media-assets2.twitch.tv; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=31536000; includeSubDomains');
 });
 

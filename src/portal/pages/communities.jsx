@@ -13,6 +13,7 @@ import { flashNow, setFlash } from '../flash.js';
 import { NotFoundError } from '../errors.js';
 import { readForm } from '../http.js';
 import { secretNotice } from './secret-ui.jsx';
+import { revokeClipTokens } from '../../features/clip/store.js';
 import {
     MAX_NAME_LENGTH,
     cleanName,
@@ -176,6 +177,7 @@ export async function deleteCommunityAction(c) {
             status: 400,
         });
     }
+    await revokeClipTokens(c.env, community.id);
     await deleteCommunity(c.env.DB, community.id);
     setFlash(c, 'success', `Community "${community.name}" deleted.`);
     return c.redirect('/communities', 303);

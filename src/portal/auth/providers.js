@@ -19,14 +19,16 @@ const PROVIDERS = {
             issuer: 'https://id.twitch.tv/oauth2',
             authorization_endpoint: 'https://id.twitch.tv/oauth2/authorize',
             token_endpoint: 'https://id.twitch.tv/oauth2/token',
+            revocation_endpoint: 'https://id.twitch.tv/oauth2/revoke',
         },
         // Twitch has two scope rules that the OAuth library does not expect. It returns "scope" in the token response as an
         // array, but the OAuth library accepts only a string: see fetchTokenWithStringScope().
         // And it marks "scope" as required in the authorize request, so we send it empty.
         tokenScopeIsArray: true,
         scope: '',
-        // Extra authorize parameters when a signed-in user adds a login. They make Twitch ask the
-        // person again, so a link that was started by another site cannot finish by itself.
+        // Extra authorize parameters for when we ask for more permission than before: adding a login, or
+        // connecting a clip account. They make the provider show its approval page, so a link that
+        // another site started cannot finish by itself.
         linkParameters: { force_verify: 'true' },
         profileUrl: 'https://api.twitch.tv/helix/users',
         profileHeaders: (accessToken, clientId) => ({

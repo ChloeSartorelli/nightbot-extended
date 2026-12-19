@@ -26,6 +26,26 @@ Sign-in is by invite only. The first time, a person needs an invite link. After 
 
 The portal shows one chip for each distinct name a person has. The mark on a chip is "T" for a Twitch name and "D" for a Discord name. A chip shows "TD" when the Twitch and Discord names are the same. Hover over, tab to, or tap a chip to see the provider and the provider ID.
 
+## Clips
+
+- Admins and system owners can connect or remove the Twitch account that makes clips, and set the clip length and whether viewers can set the clip title. Editors can view the Clips page.
+- With "Let viewers set the clip title" on (the default), any viewer who can use `!clip` chooses the title, and Twitch shows the clip under the connected account. Turn the setting off, or limit the user level of `!clip` in Nightbot, to prevent this.
+- Edit on a clip works only for a portal user who has the connected Twitch account as a login. For everyone else, Edit is greyed out.
+- The Clips page opens read-only while the Clips feature is off. The clip list has no Edit buttons then. Admins and system owners can still Remove the account.
+
+With no account connected, the Clips page has two buttons:
+
+- "Connect with Twitch" connects the account.
+- "Connect and add as my login" also adds that Twitch account to your portal account as a login, so you can edit clip titles. This lets that Twitch account sign in to the portal as you, so use it only for an account that you control. If the account is already a login of another portal user, it is not added.
+
+Twitch always shows its approval page. Both buttons are refused when the request does not come from the portal itself.
+
+Once an account is connected, the page has only a "Remove account" button. That button deletes the community's saved clips and asks Twitch to revoke the account's tokens. Twitch does not document that this ends every grant. To be sure, the person who connected the account can also disconnect the app in Twitch -> Settings -> Connections. To use another account, remove the current account, then connect the new one. A Twitch login added with "Connect and add as my login" stays on the portal account after "Remove account". To remove that login, unlink it on the [Account page](#account-page).
+
+Changing or clearing the community's Twitch channel also deletes its saved clips. It clears a "Twitch refused" banner too, because that banner is about the old channel. The connected account stays.
+
+Two banners can show on the page. One says the account must be connected again, because its stored token no longer works. The other says Twitch refused the last clip. Twitch refuses a clip when the channel turned clips off or limits who can clip, or when the account is banned or timed out in that channel.
+
 ## Account page
 
 Everyone who is signed in has an Account page (the link is in the header). It lists their logins. Use it to:

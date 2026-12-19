@@ -6,6 +6,7 @@ import { HTTPException } from 'hono/http-exception';
 import { methodNotAllowed } from 'hono/method-not-allowed';
 import { secureHeaders } from 'hono/secure-headers';
 import { features as defaultFeatures } from '../features/index.js';
+import { THUMBNAIL_HOSTS } from '../features/clip/twitch.js';
 import { logFailure } from '../log.js';
 import { countCapacityUse } from './store/capacity.js';
 import { handleCallback, handleLogout, startLink, startLogin } from './auth/routes.jsx';
@@ -47,16 +48,15 @@ const PROVIDER = ':provider{[a-z]{1,20}}';
 
 // The security headers on every response. Hono's defaults apply, except these three.
 // The CSP does not allow inline styles or scripts. connect-src is for the htmx requests.
-// Referrer-Policy is 'same-origin' and not 'no-referrer'. Invite tokens are in URLs, so other
-// sites must get no referrer. With 'no-referrer', browsers send "Origin: null" on form posts,
-// and the Origin check then fails.
+// Invite tokens are in URLs, so other sites must get no referrer. With the policy 'no-referrer', browsers
+// send "Origin: null" on form posts, and the Origin check then fails. Referrer-Policy is 'same-origin' for this reason.
 const securityHeaders = secureHeaders({
     contentSecurityPolicy: {
         defaultSrc: ["'none'"],
         scriptSrc: ["'self'"],
         connectSrc: ["'self'"],
         styleSrc: ["'self'"],
-        imgSrc: ["'self'"],
+        imgSrc: ["'self'", ...THUMBNAIL_HOSTS.map((host) => `https://${host}`)],
         formAction: ["'self'"],
         frameAncestors: ["'none'"],
         baseUri: ["'none'"],
@@ -95,7 +95,7 @@ async function requireSameOrigin(c, next) {
 }
 
 // Returns the capacity counts for the banner, or null if they cannot be read.
-// A failure (for example, migrations not run yet) hides the capacity banner but must not break the page.
+// A failure (for example, migrations not run yet) hides the capacity banners but must not break the page.
 async function loadCapacityUse(db) {
     try {
         return await countCapacityUse(db);
@@ -110,6 +110,7 @@ async function loadCapacityUse(db) {
 //   user      The signed-in user { id, displayName, ... }, or null.
 //   access    { userId, isOwner, roles } for that user, or null. See permissions.js.
 //   featureIsOn  On a feature page: false when the feature is off and the page is one that stays open.
+//   clipAccountCount  The number of communities with a connected clip account, for owners. Otherwise null.
 //   twitchChannelCount  The number of communities with a Twitch channel, for owners. Otherwise null.
 function loadSession(features) {
     return async (c, next) => {
@@ -119,6 +120,7 @@ function loadSession(features) {
         const access = user ? await loadAccess(c.env.DB, user.id) : null;
         c.set('access', access);
         const counts = access?.isOwner ? await loadCapacityUse(c.env.DB) : null;
+        c.set('clipAccountCount', counts?.clipAccounts ?? null);
         c.set('twitchChannelCount', counts?.twitchChannels ?? null);
         await next();
     };

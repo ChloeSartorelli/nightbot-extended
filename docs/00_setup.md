@@ -59,7 +59,7 @@ The script stops with an error that names the variable if a value is missing or 
 Leave `assets` and `triggers` in `wrangler.jsonc` as they are:
 
 - `assets` serves the static files in `public/`.
-- `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due. Each run also checks the names of community Twitch channels. For capacity warnings, see [If a capacity banner shows](03_maintenance.md#if-a-capacity-banner-shows).
+- `triggers.crons` holds two hourly runs: the name refresh and the clip maintenance. See [How it works](../README.md#portal) for what each run does. For capacity warnings, see [If a capacity banner shows](03_maintenance.md#if-a-capacity-banner-shows).
 
 ### e. Create the tables
 
@@ -94,6 +94,8 @@ A login button shows only when both secrets for that provider are set. Step i ad
 
 - Option A: dashboard. Worker -> Settings -> Variables and Secrets -> Add. Type: Secret.
 - Option B: CLI. Run `npx wrangler secret put TWITCH_CLIENT_ID`, then paste the value. Repeat for each secret.
+
+The Clips feature is optional. It needs the Twitch login app (step c) as well as `TOKEN_ENCRYPTION_KEY`, so a Discord-only setup cannot use Clips. Each community connects a Twitch account. `TOKEN_ENCRYPTION_KEY` encrypts the Twitch tokens that communities store for clips. Make it with `openssl rand -base64 32`, and set it the same way as the others. Keep a copy somewhere safe, apart from your database backups. For what happens if you change it, see [Changing TOKEN_ENCRYPTION_KEY](03_maintenance.md#changing-token_encryption_key).
 
 Optional: `DISCORD_BOT_TOKEN`. The name refresh uses it to look up Discord names. Without it, Discord names are only updated when a person signs in. The Twitch refresh needs no extra secret. It reuses the Twitch client ID and secret above.
 

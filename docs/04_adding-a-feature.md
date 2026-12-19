@@ -19,7 +19,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
     - Use `Form` from `src/portal/pages/layout.jsx` for every form, not a raw `<form>`. It disables the form's submit button while the request runs, so a double click does not send it twice. htmx's `find` selector matches only the first button, so a form must have one submit button. Do not set `hx-disabled-elt` on `<body>`, because htmx logs an error for a link, which has no button.
     - A link or form that swaps only part of a page must set `hx-select` to the element it expects. If the response does not have that element, the page loads as a full page. See `src/client/partial-swap.js`.
     - The htmx settings are in the `htmx-config` meta tag in `src/portal/pages/layout.jsx`. They turn off inline styles and `eval`, because the CSP blocks both. They swap in 4xx and 5xx responses, so forms with errors and error pages show. They keep no pages in the history cache, and they leave scrolling to `src/client/focus.js`, which moves focus after a swap.
-- Some GET routes start an OAuth grant for a signed-in user (for example, the account link). Each one has two more rules:
+- Some GET routes start an OAuth grant for a signed-in user (the account link and the clip connect). Each one has two more rules:
     - The provider must show its approval page again. Set `linkParameters` for the provider in `src/portal/auth/providers.js` (for example, Twitch's `force_verify`). Then another site cannot finish the grant without the person.
     - The route must refuse a request that does not come from the portal. Use `isFromPortal()` in `src/portal/auth/fetch-site.js`, and show the error with `redirectWithError`. Sign-in and invite routes do not use this check, because a person can open them from another site, for example from an invite link.
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
@@ -39,8 +39,9 @@ A feature module is the default export of its folder's `index.js`. Its fields:
 - `label`: the name of the feature in the Features table on the community page.
 - `commands`: optional. An object that maps each command name to a command (fields below). The name is the value of the `action` query parameter of the chat API. It must be lowercase letters, digits, and hyphens. The Setup page shows the chat command as `!` followed by the command's name.
   - `modOnly`: required. A boolean. `true` means only the Nightbot channel owner and moderators can run it. `src/bot.js` does the moderator check, so a command must not do it.
-  - `run({ db, community, params, user })`: returns the reply as a string. Its arguments are:
+  - `run({ db, env, community, params, user })`: returns the reply as a string. Its arguments are:
     - `db`: the D1 database.
+    - `env`: the Worker bindings and secrets, for a command that calls another service.
     - `community`: `{ id, name }`.
     - `params`: the `URLSearchParams` of the query.
     - `user`: the parsed `Nightbot-User` header, or `null`.
@@ -115,11 +116,21 @@ All timestamps are UTC text from `datetime('now')`, for example `2026-12-01 09:3
 
 `communities.twitch_channel_id` is unique, so a Twitch channel belongs to at most one community. A feature reads the channel with `getTwitchChannel()` in `src/portal/store/communities.js`.
 
-`communities.twitch_channel_id` and `twitch_channel_name` are both set or both `NULL`.
+`clip_settings.token_problem` is `NULL` when the tokens work. `'token'` means the account must be connected again. `'forbidden'` means Twitch refused a clip for the community's channel. `clip_settings.checked_at` is when the Twitch token was last checked or refreshed.
+
+The `clips` table holds the clips that `!clip` made. Clip maintenance deletes rows after `CLIP_RETENTION_HOURS` hours (in `src/features/clip/store.js`). `edit_url` is only shown to the clip's creator.
+
+Some column pairs are all or none. `communities.twitch_channel_id` and `twitch_channel_name` are both set or both `NULL`. So are the account columns of `clip_settings` (`twitch_user_id`, `twitch_display_name`, `token_ciphertext`, and `checked_at`).
 
 Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, and `invites.token_hash`.
 
+The one exception is the Twitch tokens of the Clips feature. The Worker must use them, so `clip_settings.token_ciphertext` holds them encrypted with AES-GCM. The key is the `TOKEN_ENCRYPTION_KEY` secret, and the ciphertext is tied to the row's community. See `encryptText()` in `src/crypto.js`.
+
 `community_features.feature_id` has no foreign key, because feature IDs live in code. A missing row means the feature is off.
+
+## Features that hook into core code
+
+Most features stay in their own folder. A hook is core code that depends on a feature. Ask whether a new feature really needs one, because each hook makes core code know about the feature. Clips is an example. To find its hooks, search for `clip` (any case) outside the feature folder, for example with `grep -ril clip src --exclude-dir=clip`. One example is the content security policy in `src/portal/index.js`.
 
 ## Example
 

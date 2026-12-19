@@ -4,6 +4,8 @@ import * as oauth from 'oauth4webapi';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { isFromPortal } from './fetch-site.js';
 import { fetchProfile, getProvider, tokenRequestOptions } from './providers.js';
+import { CLIP_SCOPE, clipUrl, finishClipConnect, revokeGrantedTokens } from '../../features/clip/connect.js';
+import { SLUG_PATTERN } from '../slugs.js';
 import { TOKEN_PATTERN } from '../../crypto.js';
 import { logFailure } from '../../log.js';
 import {
@@ -32,10 +34,12 @@ const OAUTH_COOKIE_MAX_AGE_SECONDS = 600;
 
 // An expected sign-in failure. handleCallback shows the "Sign-in failed" page for it.
 // Any other error is a bug or an outage, and goes to the portal's 500 page.
+// `tokens` is set when the provider gave tokens before the failure.
 class LoginError extends Error {
-    constructor(message, options) {
+    constructor(message, { tokens = null, ...options } = {}) {
         super(message, options);
         this.name = 'LoginError';
+        this.tokens = tokens;
     }
 }
 
@@ -50,7 +54,11 @@ function requireProvider(c) {
 // GET /login/:provider[?invite=<token>]
 export function startLogin(c) {
     const invite = c.req.query('invite') ?? null;
-    return beginOAuth(c, { invite: invite !== null && TOKEN_PATTERN.test(invite) ? invite : null, linkUserId: null });
+    return beginOAuth(c, requireProvider(c), {
+        invite: invite !== null && TOKEN_PATTERN.test(invite) ? invite : null,
+        linkUserId: null,
+        clip: null,
+    });
 }
 
 // GET /account/link/:provider
@@ -62,14 +70,22 @@ export function startLink(c) {
     if (!isFromPortal(c)) {
         return redirectWithError(c, '/account', 'Use the buttons on this page to add a login.');
     }
-    return beginOAuth(c, { invite: null, linkUserId: c.get('user').id });
+    return beginOAuth(c, requireProvider(c), { invite: null, linkUserId: c.get('user').id, clip: null });
+}
+
+// Starts the Twitch flow that connects the Twitch account that makes clips for a community.
+// The caller has checked the permission, and that Twitch and TOKEN_ENCRYPTION_KEY are set up.
+// With `addLogin`, the callback also adds the Twitch account as a login of the signed-in user.
+// This is a GET for the same reason as startLink().
+export function startClipConnect(c, { communityId, addLogin: addAsLogin }) {
+    const clip = { communityId, userId: c.get('user').id, addLogin: addAsLogin };
+    return beginOAuth(c, getProvider(c.env, 'twitch'), { invite: null, linkUserId: null, clip });
 }
 
 // Sends the browser to the provider.
 // `linkUserId` is the user who is adding a login, or null for a normal sign-in.
-async function beginOAuth(c, { invite, linkUserId }) {
-    const provider = requireProvider(c);
-
+// `clip` is { communityId, userId, addLogin } for the clip connect flow, or null.
+async function beginOAuth(c, provider, { invite, linkUserId, clip }) {
     const codeVerifier = oauth.generateRandomCodeVerifier();
     const state = oauth.generateRandomState();
 
@@ -80,15 +96,16 @@ async function beginOAuth(c, { invite, linkUserId }) {
     authUrl.searchParams.set('code_challenge', await oauth.calculatePKCECodeChallenge(codeVerifier));
     authUrl.searchParams.set('code_challenge_method', 'S256');
     authUrl.searchParams.set('state', state);
-    authUrl.searchParams.set('scope', provider.scope);
-    if (linkUserId !== null) {
+    authUrl.searchParams.set('scope', clip === null ? provider.scope : CLIP_SCOPE);
+    // A link or a clip connect asks for more than a sign-in does, so the person must see the approval page.
+    if (linkUserId !== null || clip !== null) {
         for (const [name, value] of Object.entries(provider.linkParameters)) {
             authUrl.searchParams.set(name, value);
         }
     }
 
-    // The cookie holds the state, the PKCE verifier, and the invite or link target.
-    const saved = { provider: provider.id, state, codeVerifier, invite, link: linkUserId };
+    // The cookie holds the state, the PKCE verifier, and the invite, link target, or clip target.
+    const saved = { provider: provider.id, state, codeVerifier, invite, link: linkUserId, clip };
     setCookie(c, OAUTH_COOKIE, JSON.stringify(saved), { ...COOKIE_OPTIONS, maxAge: OAUTH_COOKIE_MAX_AGE_SECONDS });
     return c.redirect(authUrl.href, 302);
 }
@@ -98,13 +115,18 @@ export async function handleCallback(c) {
     const provider = requireProvider(c);
 
     const saved = readSavedLogin(getCookie(c, OAUTH_COOKIE, 'host'));
+    const isUsable = isValidSavedLogin(saved) && saved.provider === provider.id;
+    const clip = isUsable ? saved.clip ?? null : null;
     try {
-        if (!isValidSavedLogin(saved) || saved.provider !== provider.id) {
+        if (!isUsable) {
             throw new LoginError('The login cookie is missing, invalid, or for another provider.');
         }
-        const profile = await exchangeCodeForProfile(c, provider, saved);
+        const { profile, tokens } = await exchangeCodeForProfile(c, provider, saved);
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
 
+        if (clip !== null) {
+            return await finishClipConnect(c, tokens, profile, clip);
+        }
         if (saved.link !== null) {
             return await linkLogin(c, provider, profile, saved.link);
         }
@@ -120,6 +142,12 @@ export async function handleCallback(c) {
             cause: cause ? { name: cause.name, code: cause.code, message: cause.message } : undefined,
         });
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
+        // A clip connect that fails, for example when the person cancels at Twitch, goes back to the Clips page.
+        // Tokens that Twitch gave before the failure are revoked.
+        if (clip !== null) {
+            await revokeGrantedTokens(c.env, error.tokens);
+            return redirectWithError(c, clipUrl(clip.communityId), 'Twitch did not connect the account.');
+        }
         flashNow(c, 'error', 'We could not sign you in.');
         return page(c, 'Sign-in failed', (
             <>
@@ -211,11 +239,15 @@ export async function handleLogout(c) {
     return c.redirect('/', 303);
 }
 
-// Throws a LoginError if the code exchange, the profile request, or the profile check fails.
+// Returns { profile, tokens }. Throws a LoginError if the code exchange, the profile request, or the
+// profile check fails.
 async function exchangeCodeForProfile(c, provider, saved) {
     try {
         return await requestProfile(c, provider, saved);
     } catch (error) {
+        if (error instanceof LoginError) {
+            throw error;
+        }
         throw new LoginError('The code exchange or the profile request failed.', { cause: error });
     }
 }
@@ -235,7 +267,11 @@ async function requestProfile(c, provider, saved) {
         tokenRequestOptions(provider)
     );
     const tokens = await oauth.processAuthorizationCodeResponse(provider.as, client, response);
-    return fetchProfile(provider, tokens.access_token);
+    try {
+        return { profile: await fetchProfile(provider, tokens.access_token), tokens };
+    } catch (error) {
+        throw new LoginError('The code exchange or the profile request failed.', { cause: error, tokens });
+    }
 }
 
 function redirectUri(env, provider) {
@@ -249,5 +285,21 @@ function isValidSavedLogin(saved) {
         && typeof saved.state === 'string' && saved.state !== ''
         && typeof saved.codeVerifier === 'string' && saved.codeVerifier !== ''
         && (saved.invite === null || (typeof saved.invite === 'string' && TOKEN_PATTERN.test(saved.invite)))
-        && (saved.link === null || Number.isSafeInteger(saved.link));
+        && (saved.link === null || Number.isSafeInteger(saved.link))
+        && isValidSavedClip(saved);
+}
+
+// `clip` is missing in a cookie from before the clip flow existed. It must never be set with `link`,
+// and the provider must be Twitch.
+function isValidSavedClip(saved) {
+    if (saved.clip === undefined || saved.clip === null) {
+        return true;
+    }
+    const { clip } = saved;
+    return saved.link === null
+        && saved.provider === 'twitch'
+        && typeof clip === 'object'
+        && typeof clip.communityId === 'string' && SLUG_PATTERN.test(clip.communityId)
+        && Number.isSafeInteger(clip.userId)
+        && typeof clip.addLogin === 'boolean';
 }

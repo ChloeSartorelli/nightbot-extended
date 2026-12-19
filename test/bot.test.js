@@ -50,6 +50,20 @@ function silenceConsole() {
     vi.spyOn(console, 'error').mockImplementation(() => {});
 }
 
+test('run receives the environment, the database, the community, the params, and the user', async () => {
+    silenceConsole();
+    let received;
+    const testEnv = await makeEnv();
+    testEnv.EXTRA = 'extra-value';
+    const actions = stubActions({ test: stub(async (args) => { received = args; return 'ok'; }) });
+    await call(makeRequest('action=test&x=1', { user: userHeader('everyone') }), { env: testEnv, actions });
+    expect(received.env).toBe(testEnv);
+    expect(received.db).toBe(testEnv.DB);
+    expect(received.community).toEqual({ id: 'main', name: 'Name of main' });
+    expect(received.params.get('x')).toBe('1');
+    expect(received.user.name).toBe('night');
+});
+
 test('replies are plain UTF-8 text', async () => {
     silenceConsole();
     const { response } = await call(makeRequest());

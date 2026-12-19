@@ -1,6 +1,8 @@
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import {
     SECRET_LENGTH,
+    decryptText,
+    encryptText,
     TOKEN_PATTERN,
     randomBase64Url,
     randomHex,
@@ -42,4 +44,49 @@ test('randomToken matches TOKEN_PATTERN, and the pattern rejects other text', ()
     for (const bad of ['', 'short', 'x'.repeat(42), 'x'.repeat(44), `${'x'.repeat(42)}!`, `${'x'.repeat(42)}\n`]) {
         expect(TOKEN_PATTERN.test(bad), JSON.stringify(bad)).toBe(false);
     }
+});
+
+describe('encryptText and decryptText', () => {
+    const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
+    const OTHER_KEY = 'HxweHRwbGhkYFxYVFBMSERAPDg0MCwoJCAcGBQQDAgE=';
+
+    test('the text comes back unchanged', async () => {
+        const encrypted = await encryptText(KEY, 'secret text \u{1F600}', 'clip:main');
+        expect(await decryptText(KEY, encrypted, 'clip:main')).toBe('secret text \u{1F600}');
+    });
+
+    test('the stored format is v1.<iv>.<ciphertext>, and does not hold the text', async () => {
+        const encrypted = await encryptText(KEY, 'plain', 'c');
+        expect(encrypted).toMatch(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
+        expect(encrypted).not.toContain('plain');
+    });
+
+    test('each call uses a new IV', async () => {
+        expect(await encryptText(KEY, 'same', 'c')).not.toBe(await encryptText(KEY, 'same', 'c'));
+    });
+
+    test('another context fails', async () => {
+        const encrypted = await encryptText(KEY, 'text', 'clip:a');
+        await expect(decryptText(KEY, encrypted, 'clip:b')).rejects.toThrow();
+    });
+
+    test('another key fails', async () => {
+        const encrypted = await encryptText(KEY, 'text', 'c');
+        await expect(decryptText(OTHER_KEY, encrypted, 'c')).rejects.toThrow();
+    });
+
+    test('changed text fails', async () => {
+        const [version, iv, data] = (await encryptText(KEY, 'text', 'c')).split('.');
+        const flipped = (data[0] === 'A' ? 'B' : 'A') + data.slice(1);
+        await expect(decryptText(KEY, `${version}.${iv}.${flipped}`, 'c')).rejects.toThrow();
+    });
+
+    test.each([['not encrypted'], ['v2.aaaa.bbbb'], ['v1.aaaa'], ['v1.aaaa.bbbb'], ['v1.!!!.!!!'], ['']])('the format %j fails', async (text) => {
+        await expect(decryptText(KEY, text, 'c')).rejects.toThrow();
+    });
+
+    test.each([[undefined], [''], ['AAEC'], ['not base64!'], [btoa('x'.repeat(16))], [btoa('x'.repeat(33))]])('the key %j is refused', async (key) => {
+        await expect(encryptText(key, 'text', 'c')).rejects.toThrow();
+        await expect(decryptText(key, 'v1.aaaa.bbbb', 'c')).rejects.toThrow();
+    });
 });

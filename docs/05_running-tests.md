@@ -11,3 +11,5 @@ The `workerd` project: The tests use [Vitest](https://vitest.dev) with `@cloudfl
 - Run one file with `npx vitest run test/portal/auth/routes.test.js`.
 
 The `browser` project runs `test/client/*.test.js` in headless Chromium. It tests the name chip tooltip, the focus move after htmx swaps, and the confirm dialogs. The tooltip tests load the real chip markup from `src/portal/pages/names.jsx` and the real stylesheet. The `browser` project needs no database and no network.
+
+`TOKEN_ENCRYPTION_KEY` is set for the tests by `TEST_ENCRYPTION_KEY` in `test/helpers/portal.js`. It is a fixed test value, so never use it for real. To run the Worker locally with a key, put `TOKEN_ENCRYPTION_KEY` in a `.dev.vars` file, which git ignores.

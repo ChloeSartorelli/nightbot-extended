@@ -1,7 +1,13 @@
 import { html } from 'hono/html';
 import { personNames } from './names.jsx';
 import { clearFlash, flashNow, makeFlash, takeFlash } from '../flash.js';
-import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN, capacityLevel } from '../../limits.js';
+import {
+    CHANNELS_WARNING_AT,
+    CLIP_ACCOUNTS_PER_RUN,
+    CLIP_ACCOUNTS_WARNING_AT,
+    MAX_CHANNELS_PER_RUN,
+    capacityLevel,
+} from '../../limits.js';
 import { logFailure } from '../../log.js';
 
 // The htmx settings. They keep htmx from adding inline styles or using eval, which the CSP blocks.
@@ -54,6 +60,7 @@ export function layout(c, title, body, status = 200) {
                 <main>
                     <div id={FLASH_REGION_ID} aria-live="polite">{flashMessage(takeFlash(c))}</div>
                     {ownerIdsBanner(c)}
+                    {clipAccountsBanner(c)}
                     {twitchChannelsBanner(c)}
                     {body}
                 </main>
@@ -137,6 +144,21 @@ function capacityBanner(count, { warningAt, limit, text }) {
         return null;
     }
     return <p class="banner">{text(level, count)}</p>;
+}
+
+function clipAccountsBanner(c) {
+    return capacityBanner(c.get('clipAccountCount'), {
+        warningAt: CLIP_ACCOUNTS_WARNING_AT,
+        limit: CLIP_ACCOUNTS_PER_RUN,
+        text: (level, count) => {
+            const start = `${count} communities have a Twitch account connected for clips. `
+                + `Each hourly check covers up to ${CLIP_ACCOUNTS_PER_RUN} accounts. `;
+            const ending = level === 'reached'
+                ? 'The check skips some tokens.'
+                : `Once more than ${CLIP_ACCOUNTS_PER_RUN} communities connect an account, the check will skip some tokens.`;
+            return `${start}${ending} Twitch requires each token to be checked every hour.`;
+        },
+    });
 }
 
 function twitchChannelsBanner(c) {
@@ -264,11 +286,12 @@ export function rowContext(text) {
 
 // A table in a box that scrolls sideways on a narrow screen.
 // `columns` is a list of header cells (text or JSX). `rows` is a list of <tr> elements.
-export function table(columns, rows) {
+// `labelId` is the id of a heading that names the table, for screen readers.
+export function table(columns, rows, labelId = undefined) {
     const cells = columns.map((column) => <th>{column}</th>);
     return (
         <div class="table-wrap">
-            <table>
+            <table aria-labelledby={labelId}>
                 <thead><tr>{cells}</tr></thead>
                 <tbody>{rows}</tbody>
             </table>

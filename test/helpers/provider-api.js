@@ -55,6 +55,40 @@ export function twitchUsersHandler(options = {}, calls = []) {
     return recordingHandler('get', PROFILE_URLS.twitch, { json: DEFAULT_PROFILES.twitch, ...options }, calls);
 }
 
+export const CLIPS_URL = 'https://api.twitch.tv/helix/clips';
+export const VALIDATE_URL = 'https://id.twitch.tv/oauth2/validate';
+export const REVOKE_URL = 'https://id.twitch.tv/oauth2/revoke';
+
+// Twitch "Create Clip". The default answer is 202 with one clip.
+export function twitchCreateClipHandler(options = {}, calls = []) {
+    return recordingHandler('post', CLIPS_URL, {
+        status: 202,
+        json: { data: [{ id: 'AwkwardHelplessSalamander', edit_url: 'https://clips.twitch.tv/AwkwardHelplessSalamander/edit' }] },
+        ...options,
+    }, calls);
+}
+
+// Twitch "Get Clips".
+export function twitchGetClipsHandler(options = {}, calls = []) {
+    return recordingHandler('get', CLIPS_URL, { json: { data: [] }, ...options }, calls);
+}
+
+// Twitch "Validate". The default answer is 200.
+export function twitchValidateHandler(options = {}, calls = []) {
+    return recordingHandler('get', VALIDATE_URL, { json: { client_id: 'twitch-client', user_id: '1' }, ...options }, calls);
+}
+
+// Twitch "Revoke". Twitch answers 200 with no body. `statuses` is a list of answers, one per request in order
+// (the last one repeats). Without it, every request gets `status`.
+export function twitchRevokeHandler(options = {}, calls = []) {
+    const statuses = options.statuses ?? [options.status ?? 200];
+    return http.post(REVOKE_URL, async ({ request }) => {
+        const status = statuses[Math.min(calls.length, statuses.length - 1)];
+        calls.push({ url: request.url, method: request.method, headers: request.headers, body: await request.clone().text() });
+        return new HttpResponse(null, { status });
+    });
+}
+
 // Discord "Get Current User".
 export function discordMeHandler(options = {}, calls = []) {
     return recordingHandler('get', PROFILE_URLS.discord, { json: DEFAULT_PROFILES.discord, ...options }, calls);

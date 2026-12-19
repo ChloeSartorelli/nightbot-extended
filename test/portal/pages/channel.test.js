@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { network } from '../../network.js';
-import { expectFieldError, expectErrorRedirect, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { count, expectFieldError, expectErrorRedirect, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
 import { twitchTokenHandler, twitchUsersHandler } from '../../helpers/provider-api.js';
 import { getTwitchChannel, setTwitchChannel } from '../../../src/portal/store/communities.js';
@@ -67,6 +67,7 @@ describe('showing the tab', () => {
         expect(body).toContain('Twitch channel name');
         expect(body).not.toContain('Remove Twitch channel');
         expect(body).toContain('aria-current="page"');
+        expect(body).toContain('Changing or removing the channel deletes the clips saved for the old channel.');
     });
 
     test('with a channel, it names the channel and has a Remove button', async () => {
@@ -151,6 +152,54 @@ describe('saving', () => {
         const posted = await post(env, PATH, { cookie, form: { channel: 'night' } });
         await expectErrorRedirect(env, cookie, posted, PATH, 'Twitch did not answer. Try again.');
         expect(await getTwitchChannel(env.DB, 'main')).toBe(null);
+    });
+});
+
+// Gives the communities "main" and "other" one saved clip each.
+async function addClips(env) {
+    await createCommunity(env.DB, 'other');
+    for (const community of ['main', 'other']) {
+        await env.DB.prepare('INSERT INTO clips (community_id, clip_id) VALUES (?, ?)').bind(community, `clip-of-${community}`).run();
+    }
+}
+
+describe('the saved clips', () => {
+    test('changing the channel deletes the clips of the community and no others', async () => {
+        const { env, cookie } = await setup();
+        await setTwitchChannel(env.DB, 'main', { id: '10', name: 'Night' });
+        await addClips(env);
+        mockTwitch({ day: { id: '20', display_name: 'Day' } });
+        await post(env, PATH, { cookie, form: { channel: 'day' } });
+        expect(await count(env, 'clips', "community_id = 'main'")).toBe(0);
+        expect(await count(env, 'clips', "community_id = 'other'")).toBe(1);
+    });
+
+    test('saving the same channel again keeps the clips', async () => {
+        const { env, cookie } = await setup();
+        await setTwitchChannel(env.DB, 'main', { id: '10', name: 'Night' });
+        await addClips(env);
+        mockTwitch({ night: { id: '10', display_name: 'Night' } });
+        await post(env, PATH, { cookie, form: { channel: 'night' } });
+        expect(await count(env, 'clips', "community_id = 'main'")).toBe(1);
+    });
+
+    test('a change that is refused keeps the clips', async () => {
+        const { env, cookie } = await setup();
+        await setTwitchChannel(env.DB, 'main', { id: '10', name: 'Night' });
+        await addClips(env);
+        await setTwitchChannel(env.DB, 'other', { id: '20', name: 'Day' });
+        mockTwitch({ day: { id: '20', display_name: 'Day' } });
+        await post(env, PATH, { cookie, form: { channel: 'day' } });
+        expect(await count(env, 'clips', "community_id = 'main'")).toBe(1);
+    });
+
+    test('removing the channel deletes the clips of the community and no others', async () => {
+        const { env, cookie } = await setup();
+        await setTwitchChannel(env.DB, 'main', { id: '10', name: 'Night' });
+        await addClips(env);
+        await post(env, `${PATH}/remove`, { cookie });
+        expect(await count(env, 'clips', "community_id = 'main'")).toBe(0);
+        expect(await count(env, 'clips', "community_id = 'other'")).toBe(1);
     });
 });
 

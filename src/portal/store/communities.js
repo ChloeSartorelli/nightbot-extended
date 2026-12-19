@@ -177,11 +177,14 @@ export async function getTwitchChannel(db, communityId) {
     return { id: row.twitch_channel_id, name: row.twitch_channel_name };
 }
 
-// Sets the Twitch channel of the community. `channel` is { id, name }. Returns one of:
+// Sets the Twitch channel of the community. `channel` is { id, name }.
+// `extraStatements` run in the same batch as the update. For example, they can delete data of the old channel.
+// They also run when the change is refused. Each statement must check the community's channel itself.
+// Returns one of:
 //   { status: 'saved' }
 //   { status: 'taken', takenBy: { id, name } }  Another community has the channel.
 //   { status: 'notFound' }                      There is no such community.
-export async function setTwitchChannel(db, communityId, { id, name }) {
+export async function setTwitchChannel(db, communityId, { id, name }, extraStatements = []) {
     // The update changes nothing if another community has the channel.
     const update = db
         .prepare(
@@ -193,7 +196,7 @@ export async function setTwitchChannel(db, communityId, { id, name }) {
         .prepare('SELECT id, name FROM communities WHERE twitch_channel_id = ? AND id != ?')
         .bind(id, communityId);
     // The SELECT is in the same batch and transaction as the update, so no other request can change the data between them.
-    const [result, holderResult] = await db.batch([update, holderQuery]);
+    const [result, holderResult] = await db.batch([update, holderQuery, ...extraStatements]);
     if (result.meta.changes === 1) {
         return { status: 'saved' };
     }
@@ -205,12 +208,12 @@ export async function setTwitchChannel(db, communityId, { id, name }) {
     return { status: 'notFound' };
 }
 
-// Removes the Twitch channel of the community.
-export async function clearTwitchChannel(db, communityId) {
-    await db
-        .prepare('UPDATE communities SET twitch_channel_id = NULL, twitch_channel_name = NULL WHERE id = ?')
-        .bind(communityId)
-        .run();
+// Removes the Twitch channel of the community. `extraStatements` run in the same batch.
+export async function clearTwitchChannel(db, communityId, extraStatements = []) {
+    await db.batch([
+        db.prepare('UPDATE communities SET twitch_channel_id = NULL, twitch_channel_name = NULL WHERE id = ?').bind(communityId),
+        ...extraStatements,
+    ]);
 }
 
 // Returns the Twitch channels of up to `limit` communities, as [{ id, name }], ordered by ID.

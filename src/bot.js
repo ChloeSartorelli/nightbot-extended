@@ -74,7 +74,7 @@ export function createBot(actions) {
 
         let text;
         try {
-            text = await action.run({ db: c.env.DB, community, params, user });
+            text = await action.run({ db: c.env.DB, env: c.env, community, params, user });
         } catch (error) {
             if (!(error instanceof InvalidUsageError)) {
                 throw error;

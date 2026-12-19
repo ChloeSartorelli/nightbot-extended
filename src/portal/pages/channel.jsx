@@ -13,6 +13,7 @@ import {
 import { NotFoundError } from '../errors.js';
 import { redirectWithError, setFlash } from '../flash.js';
 import { readForm } from '../http.js';
+import { channelChangeStatements } from '../../features/clip/store.js';
 import { logFailure } from '../../log.js';
 import { clearTwitchChannel, getTwitchChannel, setTwitchChannel } from '../store/communities.js';
 
@@ -28,7 +29,7 @@ export function channelUrl(community) {
 }
 
 // GET /c/:community/channel
-// `errors` are the field errors of the form. `typed` is the text the user typed.
+// `errors` are the field errors of the form. `typed` is the text that the user typed.
 export async function showChannel(c, { errors = [], typed = null, status = 200 } = {}) {
     const community = c.get('community');
     const channel = await getTwitchChannel(c.env.DB, community.id);
@@ -50,6 +51,7 @@ export async function showChannel(c, { errors = [], typed = null, status = 200 }
                 </label>
                 <p class="muted" id={HINT_ID}>The name in the channel's twitch.tv address.</p>
                 {fieldErrorMessage(errors, INPUT_ID)}
+                <p class="muted">Changing or removing the channel deletes the clips saved for the old channel.</p>
                 <button type="submit">Save</button>
             </Form>
             {channel ? (
@@ -112,7 +114,17 @@ export async function saveChannel(c) {
         return rejectInput(c, typed, 'There is no Twitch channel with that name.');
     }
 
-    const result = await setTwitchChannel(c.env.DB, community.id, channel);
+    const previous = await getTwitchChannel(c.env.DB, community.id);
+    // `previous` is read before the update. If another request changes the channel at the same moment,
+    // the old channel's clips can stay. The window is very small, and this is accepted.
+    // The saved clips belong to the old channel, so a new channel deletes them in the same batch.
+    const isNewChannel = previous?.id !== channel.id;
+    const result = await setTwitchChannel(
+        c.env.DB,
+        community.id,
+        channel,
+        isNewChannel ? channelChangeStatements(c.env.DB, community.id, channel.id) : []
+    );
     if (result.status === 'taken') {
         return rejectInput(c, typed, `That channel already belongs to the community ${result.takenBy.name}.`);
     }
@@ -127,7 +139,7 @@ export async function saveChannel(c) {
 // POST /c/:community/channel/remove
 export async function removeChannel(c) {
     const community = c.get('community');
-    await clearTwitchChannel(c.env.DB, community.id);
+    await clearTwitchChannel(c.env.DB, community.id, channelChangeStatements(c.env.DB, community.id, null));
     setFlash(c, 'success', 'Twitch channel removed.');
     return c.redirect(channelUrl(community), 303);
 }
