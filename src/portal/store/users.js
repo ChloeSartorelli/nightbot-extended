@@ -113,8 +113,9 @@ export async function listDueLogins(db, provider, { limit, now }) {
 // Saves the result of a name refresh in one batch, which counts as one D1 query.
 // `checkedIds` is a list of provider user IDs to mark as checked at `now`.
 // `names` is a Map of provider user ID -> new display name.
-export async function saveRefreshResults(db, provider, { checkedIds, names }, now) {
-    const statements = [];
+// `extraStatements` are other prepared statements to run in the same batch.
+export async function saveRefreshResults(db, provider, { checkedIds, names, extraStatements = [] }, now) {
+    const statements = [...extraStatements];
     for (const [providerUserId, displayName] of names) {
         statements.push(
             db.prepare(

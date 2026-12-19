@@ -95,6 +95,40 @@ export function twitchUsersUrl(ids) {
     return url;
 }
 
+// Sends a Twitch "Get Users" request and returns the `data` list of the answer.
+// Throws if the request fails or the answer has no list.
+export async function fetchTwitchUsers(provider, accessToken, url) {
+    const response = await fetch(url, {
+        headers: provider.profileHeaders(accessToken, provider.clientId),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+        throw new Error(`Twitch users request failed with status ${response.status}.`);
+    }
+    const json = await response.json();
+    if (!Array.isArray(json?.data)) {
+        throw new Error('Twitch users answer has no data list.');
+    }
+    return json.data;
+}
+
+// The most characters in a Twitch channel name (login).
+export const MAX_LOGIN_LENGTH = 25;
+
+// The format of a Twitch channel name (login): 1 to 25 letters, digits, or "_".
+export const TWITCH_LOGIN_PATTERN = new RegExp(`^[A-Za-z0-9_]{1,${MAX_LOGIN_LENGTH}}$`);
+
+// The URL of the Twitch "Get Users" request for one login name. Throws if the login does not
+// match TWITCH_LOGIN_PATTERN.
+export function twitchUserByLoginUrl(login) {
+    if (typeof login !== 'string' || !TWITCH_LOGIN_PATTERN.test(login)) {
+        throw new Error('A Twitch login must be 1 to 25 letters, digits, or underscores.');
+    }
+    const url = new URL(PROVIDERS.twitch.profileUrl);
+    url.searchParams.append('login', login);
+    return url;
+}
+
 // The headers for a Discord request that uses the bot token (not a user's token).
 export function discordBotHeaders(botToken) {
     return { Authorization: `Bot ${botToken}` };
@@ -116,6 +150,20 @@ export function getProvider(env, id) {
 
 export function enabledProviders(env) {
     return Object.keys(PROVIDERS).map((id) => getProvider(env, id)).filter((provider) => provider !== null);
+}
+
+// Returns an app access token (client credentials). Throws if the request fails.
+export async function getAppAccessToken(provider) {
+    const client = { client_id: provider.clientId };
+    const response = await oauth.clientCredentialsGrantRequest(
+        provider.as,
+        client,
+        oauth.ClientSecretPost(provider.clientSecret),
+        {},
+        { ...tokenRequestOptions(provider), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
+    );
+    const tokens = await oauth.processClientCredentialsResponse(provider.as, client, response);
+    return tokens.access_token;
 }
 
 // Options for the OAuth library's token request.

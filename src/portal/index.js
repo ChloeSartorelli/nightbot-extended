@@ -6,6 +6,8 @@ import { HTTPException } from 'hono/http-exception';
 import { methodNotAllowed } from 'hono/method-not-allowed';
 import { secureHeaders } from 'hono/secure-headers';
 import { features as defaultFeatures } from '../features/index.js';
+import { logFailure } from '../log.js';
+import { countCapacityUse } from './store/capacity.js';
 import { handleCallback, handleLogout, startLink, startLogin } from './auth/routes.jsx';
 import { TOKEN_SOURCE } from '../crypto.js';
 import { SLUG_SOURCE } from './slugs.js';
@@ -18,6 +20,7 @@ import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from '../features/settings.js';
 import { loadAccess } from './store/users.js';
 import { showHome } from './pages/home.jsx';
 import { showFeatureSetup, showFeatureUsage } from './pages/feature-help.jsx';
+import { removeChannel, saveChannel, showChannel } from './pages/channel.jsx';
 import { openCommunity, rotateSecretAction, saveFeatures, showCommunity, showSecret } from './pages/community.jsx';
 import {
     inviteMember,
@@ -91,17 +94,32 @@ async function requireSameOrigin(c, next) {
     await next();
 }
 
+// Returns the capacity counts for the banner, or null if they cannot be read.
+// A failure (for example, migrations not run yet) hides the capacity banner but must not break the page.
+async function loadCapacityUse(db) {
+    try {
+        return await countCapacityUse(db);
+    } catch (error) {
+        logFailure('Capacity count failed', error);
+        return null;
+    }
+}
+
 // Sets the variables that handlers read:
 //   features  The feature registry (id -> feature).
 //   user      The signed-in user { id, displayName, ... }, or null.
 //   access    { userId, isOwner, roles } for that user, or null. See permissions.js.
 //   featureIsOn  On a feature page: false when the feature is off and the page is one that stays open.
+//   twitchChannelCount  The number of communities with a Twitch channel, for owners. Otherwise null.
 function loadSession(features) {
     return async (c, next) => {
         c.set('features', features);
         const user = await getSessionUser(c.env.DB, getCookie(c, SESSION_COOKIE, 'host'));
         c.set('user', user);
-        c.set('access', user ? await loadAccess(c.env.DB, user.id) : null);
+        const access = user ? await loadAccess(c.env.DB, user.id) : null;
+        c.set('access', access);
+        const counts = access?.isOwner ? await loadCapacityUse(c.env.DB) : null;
+        c.set('twitchChannelCount', counts?.twitchChannels ?? null);
         await next();
     };
 }
@@ -138,7 +156,7 @@ export function createPortal(features = defaultFeatures) {
         if (error instanceof RedirectError) {
             return redirectWithError(c, error.href, error.message);
         }
-        console.error(error);
+        logFailure('Request failed', error);
         return serverErrorPage(c);
     });
 
@@ -178,6 +196,11 @@ export function createPortal(features = defaultFeatures) {
     const rotate = requirePermission('rotateSecret', (c) => ({ communityId: c.get('community').id }));
     app.get(`/c/${COMMUNITY}/secret`, rotate, showSecret);
     app.post(`/c/${COMMUNITY}/secret/rotate`, rotate, rotateSecretAction);
+
+    const setChannel = requirePermission('setTwitchChannel');
+    app.get(`/c/${COMMUNITY}/channel`, setChannel, (c) => showChannel(c));
+    app.post(`/c/${COMMUNITY}/channel`, setChannel, saveChannel);
+    app.post(`/c/${COMMUNITY}/channel/remove`, setChannel, removeChannel);
 
     app.post(
         `/c/${COMMUNITY}/features`,

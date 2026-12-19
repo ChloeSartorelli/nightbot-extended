@@ -703,7 +703,7 @@ test('an unexpected failure after the code exchange gives the 500 page, not the 
     expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-session='))).toBe(false);
     expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
     expect(dbFailed).toBe(true);
-    expect(errors.mock.calls.some(([first]) => first instanceof Error && first.message === 'db down')).toBe(true);
+    expect(errors.mock.calls.some(([, second]) => second?.message === 'db down')).toBe(true);
     expect(errors.mock.calls.some(([first]) => first === 'Login failed')).toBe(false);
 });
 

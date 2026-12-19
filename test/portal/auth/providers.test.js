@@ -4,15 +4,17 @@ import {
     displayNameFromUser,
     discordBotHeaders,
     discordUserUrl,
+    twitchUserByLoginUrl,
     twitchUsersUrl,
     enabledProviders,
     fetchProfile,
+    fetchTwitchUsers,
     getProvider,
     tokenRequestOptions,
 } from '../../../src/portal/auth/providers.js';
 import { http } from 'msw';
 import { network } from '../../network.js';
-import { TOKEN_URLS, mockProviders } from '../../helpers/provider-api.js';
+import { TOKEN_URLS, mockProviders, twitchUsersHandler } from '../../helpers/provider-api.js';
 
 const ENV = {
     TWITCH_CLIENT_ID: 'tid',
@@ -69,6 +71,28 @@ test('fetchProfile rejects failed and unusable answers', async () => {
     for (const [profile, message] of bad) {
         mockProviders({ twitch: { profile } });
         await expect(fetchProfile(twitch, 'x')).rejects.toThrow(message);
+    }
+});
+
+test('fetchTwitchUsers sends the headers and returns the data list', async () => {
+    const twitch = getProvider(ENV, 'twitch');
+    const calls = [];
+    network.use(twitchUsersHandler({ json: { data: [{ id: '1' }] } }, calls));
+    expect(await fetchTwitchUsers(twitch, 'tok', twitchUsersUrl(['1']))).toEqual([{ id: '1' }]);
+    expect(calls[0].headers.get('authorization')).toBe('Bearer tok');
+    expect(calls[0].headers.get('client-id')).toBe('tid');
+    expect(new URL(calls[0].url).searchParams.getAll('id')).toEqual(['1']);
+});
+
+test('fetchTwitchUsers rejects a failed answer and an answer without a data list', async () => {
+    const twitch = getProvider(ENV, 'twitch');
+    for (const [options, message] of [
+        [{ status: 500, json: {} }, /status 500/],
+        [{ json: {} }, /no data list/],
+        [{ json: { data: 'no' } }, /no data list/],
+    ]) {
+        network.use(twitchUsersHandler(options));
+        await expect(fetchTwitchUsers(twitch, 'tok', twitchUsersUrl(['1']))).rejects.toThrow(message);
     }
 });
 
@@ -134,4 +158,14 @@ test('twitchUsersUrl repeats the id parameter for each ID', () => {
 
 test.each([[['1', 'abc']], [['1&x=2']], [[5]]])('twitchUsersUrl refuses the IDs %j', (ids) => {
     expect(() => twitchUsersUrl(ids)).toThrow('A provider user ID must be digits only.');
+});
+
+test('twitchUserByLoginUrl sets the login parameter', () => {
+    const url = twitchUserByLoginUrl('Some_Name1');
+    expect(url.origin + url.pathname).toBe('https://api.twitch.tv/helix/users');
+    expect(url.searchParams.getAll('login')).toEqual(['Some_Name1']);
+});
+
+test.each([[''], ['a'.repeat(26)], ['a&login=b'], ['a b'], [5], [null]])('twitchUserByLoginUrl refuses the login %j', (login) => {
+    expect(() => twitchUserByLoginUrl(login)).toThrow('A Twitch login must be');
 });

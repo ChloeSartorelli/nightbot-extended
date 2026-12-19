@@ -54,6 +54,11 @@ const cases = [
     [editorOfA, 'editor of a', 'viewPeople', { communityId: 'a' }, false],
     [nobody, 'nobody', 'viewPeople', { communityId: 'a' }, false],
 
+    [owner, 'owner', 'setTwitchChannel', { communityId: 'a' }, true],
+    [adminOfA, 'admin of a', 'setTwitchChannel', { communityId: 'a' }, false],
+    [editorOfA, 'editor of a', 'setTwitchChannel', { communityId: 'a' }, false],
+    [nobody, 'nobody', 'setTwitchChannel', { communityId: 'a' }, false],
+
     [owner, 'owner', 'invite', { role: 'owner', communityId: null }, true],
     [owner, 'owner', 'invite', { role: 'admin', communityId: 'a' }, true],
     [owner, 'owner', 'invite', { role: 'editor', communityId: 'a' }, true],

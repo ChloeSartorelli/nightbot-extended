@@ -1,6 +1,6 @@
 # Live test checklist
 
-Nightbot's docs do not confirm some of these points. Check them once after setup.
+This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare, and real browsers. Check these once after setup.
 
 1. Sign in to the portal with each provider you set up. Check that your display name shows in the header.
 2. Check that the Twitch login works from start to finish. Twitch returns the token scope in a non-standard way, and the Worker adjusts for that.
@@ -23,8 +23,11 @@ Nightbot's docs do not confirm some of these points. Check them once after setup
 15. Check the name refresh:
     1. Dashboard: Worker -> Settings -> Trigger Events -> Cron Triggers. Check that the time matches `triggers.crons` in `wrangler.jsonc`.
     2. A login is checked only once every 24 hours, so make your login due first. Run `npx wrangler d1 execute <database name> --remote --config wrangler.deploy.jsonc --command "UPDATE logins SET checked_at = NULL WHERE provider = 'twitch' AND display_name = '<your name>'"`. That file exists after any of `npm run deploy`, `npm run db:migrate`, or `npm run db:export` has run. Or open the database in the Cloudflare dashboard (Storage & databases -> D1 -> your database -> Console) and run the same `UPDATE` statement there. Then change your name on Twitch, and wait for the next hourly run.
-    3. Look in Worker -> Observability -> Logs for a line that starts with `{"task":"refresh-names"`. It shows how many names were checked and renamed for each provider. It never shows a token.
+    3. Look in Worker -> Observability -> Logs for a line that starts with `{"task":"refresh-names"`. It shows how many names were checked and renamed for each provider. The line never contains a token. A capacity warning may also appear there. See [If a capacity banner shows](03_maintenance.md#if-a-capacity-banner-shows).
 
     If a name did not change, check again the next day. See [How it works](../README.md#how-it-works) for how many logins each run checks.
+
+16. Check the Twitch channel tab. As a system owner, set a channel and check that the page shows its name. As an admin, check that the tab is not there. Try the same channel in a second community, and check that the portal refuses it.
+17. Check the channel name refresh. Change the display name of the channel on Twitch, and wait for the next hourly run. Check that the Twitch channel tab shows the new name. See step 15 for the schedule and the logs.
 
 If the user or `userLevel` check in step 7 fails, the Worker cannot tell moderators apart through aliases. Then create each moderator command without an alias: put the full `$(urlfetch ...)` URL directly in it, and rely on Nightbot's Moderator userlevel. Create those commands in the dashboard only.

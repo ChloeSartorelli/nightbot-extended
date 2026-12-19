@@ -36,7 +36,7 @@ describe('a non-owner', () => {
 
 test('the list shows each community with the name escaped', async () => {
     const { env, cookie } = await ownerEnv();
-    await env.DB.prepare("INSERT INTO communities VALUES ('x', '<img src=x onerror=alert(1)>', 'h')").run();
+    await env.DB.prepare("INSERT INTO communities (id, name, secret_hash) VALUES ('x', '<img src=x onerror=alert(1)>', 'h')").run();
     const { response, body } = await get(env, '/communities', { cookie });
     expect(response.status).toBe(200);
     expect(body).not.toContain('<img src=x');

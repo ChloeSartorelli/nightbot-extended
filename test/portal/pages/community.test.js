@@ -5,7 +5,7 @@ import { sha256Hex } from '../../../src/crypto.js';
 
 test('members see the community name', async () => {
     const env = makePortalEnv();
-    await env.DB.prepare("INSERT INTO communities VALUES ('main', '<script>x</script>', 'h')").run();
+    await env.DB.prepare("INSERT INTO communities (id, name, secret_hash) VALUES ('main', '<script>x</script>', 'h')").run();
     const { cookie } = await signIn(env, { roles: { main: 'editor' } });
     const { response, body } = await get(env, '/c/main', { cookie });
     expect(response.status).toBe(200);
@@ -167,19 +167,23 @@ function tabLinks(body) {
 
 describe('the tab bar', () => {
     test.each([
-        ['an owner', { owner: true }, ['Features', 'People', 'Secret']],
-        ['an admin', { roles: { main: 'admin' } }, ['Features', 'People', 'Secret']],
-    ])('%s sees the Features, People, and Secret tabs', async (label, options, names) => {
+        ['an owner', { owner: true }, [
+            ['Features', '/c/main', true],
+            ['People', '/c/main/people', false],
+            ['Secret', '/c/main/secret', false],
+            ['Twitch channel', '/c/main/channel', false],
+        ]],
+        ['an admin', { roles: { main: 'admin' } }, [
+            ['Features', '/c/main', true],
+            ['People', '/c/main/people', false],
+            ['Secret', '/c/main/secret', false],
+        ]],
+    ])('%s sees the right tabs', async (label, options, expected) => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
         const { cookie } = await signIn(env, options);
         const { body } = await get(env, '/c/main', { cookie });
-        expect(tabLinks(body)).toEqual([
-            ['Features', '/c/main', true],
-            ['People', '/c/main/people', false],
-            ['Secret', '/c/main/secret', false],
-        ]);
-        expect(tabLinks(body).map(([name]) => name)).toEqual(names);
+        expect(tabLinks(body)).toEqual(expected);
     });
 
     test('an editor sees no tab bar, and a visible Features heading', async () => {
@@ -196,8 +200,13 @@ describe('the tab bar', () => {
     test('the current tab is marked on each page, and the tab heading is hidden', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        const { cookie } = await signIn(env, { roles: { main: 'admin' } });
-        for (const [path, current] of [['/c/main', 'Features'], ['/c/main/people', 'People'], ['/c/main/secret', 'Secret']]) {
+        const { cookie } = await signIn(env, { owner: true });
+        for (const [path, current] of [
+            ['/c/main', 'Features'],
+            ['/c/main/people', 'People'],
+            ['/c/main/secret', 'Secret'],
+            ['/c/main/channel', 'Twitch channel'],
+        ]) {
             const { body } = await get(env, path, { cookie });
             expect(tabLinks(body).filter(([, , isCurrent]) => isCurrent).map(([name]) => name), path).toEqual([current]);
             expect(body, path).toContain(`<h2 class="visually-hidden">${current}</h2>`);

@@ -1,6 +1,8 @@
 import { html } from 'hono/html';
 import { personNames } from './names.jsx';
 import { clearFlash, flashNow, makeFlash, takeFlash } from '../flash.js';
+import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN, capacityLevel } from '../../limits.js';
+import { logFailure } from '../../log.js';
 
 // The htmx settings. They keep htmx from adding inline styles or using eval, which the CSP blocks.
 // Error responses (4xx and 5xx) are swapped in, so that the error pages and forms with errors show.
@@ -52,6 +54,7 @@ export function layout(c, title, body, status = 200) {
                 <main>
                     <div id={FLASH_REGION_ID} aria-live="polite">{flashMessage(takeFlash(c))}</div>
                     {ownerIdsBanner(c)}
+                    {twitchChannelsBanner(c)}
                     {body}
                 </main>
             </body>
@@ -125,6 +128,32 @@ function ownerIdsBanner(c) {
     return <p class="banner">OWNER_IDS is no longer needed. Delete the OWNER_IDS secret.</p>;
 }
 
+// Shows owners a banner when `count` nears or passes `limit`, the most that one hourly run covers.
+// `count` is set only for owners (see loadSession in index.js). `warningAt` is the count where the banner starts.
+// `text(level, count)` returns the banner text. `level` is 'near' or 'reached' (see capacityLevel()).
+function capacityBanner(count, { warningAt, limit, text }) {
+    const level = typeof count === 'number' ? capacityLevel(count, { warningAt, limit }) : null;
+    if (level === null) {
+        return null;
+    }
+    return <p class="banner">{text(level, count)}</p>;
+}
+
+function twitchChannelsBanner(c) {
+    return capacityBanner(c.get('twitchChannelCount'), {
+        warningAt: CHANNELS_WARNING_AT,
+        limit: MAX_CHANNELS_PER_RUN,
+        text: (level, count) => {
+            const start = `${count} communities have a Twitch channel. `
+                + `Each hourly name refresh checks up to ${MAX_CHANNELS_PER_RUN} channels. `;
+            return level === 'reached'
+                ? `${start}The refresh skips some channel names.`
+                : `${start}Once more than ${MAX_CHANNELS_PER_RUN} communities set a channel, `
+                    + 'the refresh will skip some channel names.';
+        },
+    });
+}
+
 export function page(c, title, body, status = 200) {
     return c.html(layout(c, title, body, status), status);
 }
@@ -152,7 +181,7 @@ export async function serverErrorPage(c) {
             </>
         ), 500);
     } catch (layoutError) {
-        console.error(layoutError);
+        logFailure('Error page failed', layoutError);
         return c.text('Something went wrong.', 500);
     }
 }

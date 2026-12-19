@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { http, HttpResponse } from 'msw';
 import { network } from './network.js';
@@ -10,7 +10,8 @@ import {
     twitchTokenHandler,
     twitchUsersHandler,
 } from './helpers/provider-api.js';
-import { refreshNames } from '../src/refresh-names.js';
+import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN, SUBREQUEST_LIMIT } from '../src/limits.js';
+import { D1_QUERIES_PER_RUN, refreshNames } from '../src/refresh-names.js';
 
 const HOUR_MS = 60 * 60 * 1000;
 const NOW = Date.UTC(2030, 0, 1, 3, 17, 0);
@@ -157,7 +158,7 @@ test('Twitch is not contacted when there are no Twitch logins, and the summary i
     const calls = recordAllRequests();
     await refreshNames(env);
     expect(calls).toEqual([]);
-    expect(summaryOf(logs).twitch).toEqual({ checked: 0, renamed: 0, failed: 0 });
+    expect(summaryOf(logs).twitch).toEqual({ checked: 0, renamed: 0, failed: 0, channels: { checked: 0, renamed: 0, failed: 0 } });
 });
 
 test('a failed Twitch token request changes nothing, marks nothing, logs one error and an error summary, and does not stop Discord', async () => {
@@ -203,7 +204,7 @@ test('one failed Helix request does not stop the others, and the summary counts 
     expect(errors.mock.calls.length).toBe(1);
     // The 100 logins of the failed request are tried again. The other 50 are checked.
     expect((await checkedIds(env.DB, 'twitch')).length).toBe(50);
-    expect(summaryOf(logs).twitch).toEqual({ checked: 50, renamed: 1, failed: 1 });
+    expect(summaryOf(logs).twitch).toEqual({ checked: 50, renamed: 1, failed: 1, channels: { checked: 0, renamed: 0, failed: 0 } });
 });
 
 test('Discord is not contacted without DISCORD_BOT_TOKEN, and the summary says it was skipped', async () => {
@@ -355,17 +356,19 @@ test('one run makes at most 44 requests to Twitch and Discord together', async (
     expect(calls.length).toBe(44);
 });
 
-// D1 queries count toward the 50 subrequests of a run. A db.batch() is one query.
-test('external requests and D1 queries together stay within 50 in a large run', async () => {
+// D1 queries count toward the subrequest limit of a run. A db.batch() is one query.
+test('external requests and D1 queries together stay below the limit in a large run with a renamed channel', async () => {
     quiet();
     const realDb = env.DB;
     const twitchIds = Array.from({ length: 800 }, (_, index) => String(1000 + index));
     await addLogins(realDb, 'twitch', twitchIds);
+    await addChannels(realDb, { a: { id: '10', name: 'Old channel name' } });
     await addLogins(realDb, 'discord', Array.from({ length: 100 }, (_, index) => String(5000 + index)));
     const users = {};
     for (const id of twitchIds) {
         users[id] = { login: `l${id}`, display_name: `new ${id}` };
     }
+    users[10] = { login: 'a', display_name: 'New channel name' };
     const calls = [];
     network.use(
         twitchTokenHandler({}, calls),
@@ -401,9 +404,12 @@ test('external requests and D1 queries together stay within 50 in a large run', 
 
     await refreshNames(makeEnv({ DB: countingDb, DISCORD_BOT_TOKEN: 'bot-token' }));
 
-    expect(Object.values(await namesOf(realDb, 'twitch')).every((name) => name.startsWith('new '))).toBe(true);
-    expect(queries).toBeLessThanOrEqual(4);
-    expect(calls.length + queries).toBeLessThanOrEqual(50);
+    // The channel takes one of the Helix IDs of the run, so one login less than twitchIds is renamed.
+    expect(Object.values(await namesOf(realDb, 'twitch')).filter((name) => name.startsWith('new ')).length).toBe(twitchIds.length - 1);
+    expect((await channelNames(realDb)).a).toBe('New channel name');
+    // The channel save joins the login save, so the Twitch and Discord queries add up to D1_QUERIES_PER_RUN.
+    expect(queries).toBe(D1_QUERIES_PER_RUN);
+    expect(calls.length + queries).toBeLessThan(SUBREQUEST_LIMIT);
 });
 
 test('logs never contain tokens', async () => {
@@ -544,4 +550,232 @@ test('with more than 800 Twitch logins, one run takes 800 and the next takes the
     await refreshNames(env, { now: NOW + HOUR_MS });
     expect(asked.length).toBe(1000);
     expect(new Set(asked).size).toBe(1000);
+});
+
+// Adds communities with a Twitch channel. `channels` is an object of community ID -> { id, name }.
+async function addChannels(db, channels) {
+    for (const [communityId, channel] of Object.entries(channels)) {
+        await db
+            .prepare('INSERT INTO communities (id, name, secret_hash, twitch_channel_id, twitch_channel_name) VALUES (?, ?, ?, ?, ?)')
+            .bind(communityId, communityId, `hash-${communityId}`, channel.id, channel.name)
+            .run();
+    }
+}
+
+// The channel names as an object of community ID -> name.
+async function channelNames(db) {
+    const { results } = await db.prepare('SELECT id, twitch_channel_name AS name FROM communities ORDER BY id').all();
+    return Object.fromEntries(results.map((row) => [row.id, row.name]));
+}
+
+test('community channel names are updated with the same token and the same request as the logins', async () => {
+    const env = makeEnv();
+    const { logs } = quiet();
+    await addLogins(env.DB, 'twitch', ['1']);
+    await addChannels(env.DB, { a: { id: '10', name: 'Old A' }, b: { id: '20', name: 'Same' } });
+    const tokenCalls = [];
+    const helixCalls = [];
+    network.use(
+        twitchTokenHandler({}, tokenCalls),
+        twitchUsersHandler({
+            json: helixAnswer({
+                1: { login: 'one', display_name: 'One' },
+                10: { login: 'a', display_name: 'New A' },
+                20: { login: 'same', display_name: 'Same' },
+            }),
+        }, helixCalls)
+    );
+
+    await refreshNames(env, { now: NOW });
+
+    expect(tokenCalls.length).toBe(1);
+    expect(helixCalls.length).toBe(1);
+    expect(new URL(helixCalls[0].url).searchParams.getAll('id').sort()).toEqual(['1', '10', '20']);
+    expect(await channelNames(env.DB)).toEqual({ a: 'New A', b: 'Same' });
+    expect(await namesOf(env.DB, 'twitch')).toEqual({ 1: 'One' });
+    expect(summaryOf(logs).twitch).toEqual({ checked: 1, renamed: 1, failed: 0, channels: { checked: 2, renamed: 1, failed: 0 } });
+});
+
+test('an ID that is both a login and a community channel is asked for once', async () => {
+    const env = makeEnv();
+    quiet();
+    await addLogins(env.DB, 'twitch', ['10']);
+    await addChannels(env.DB, { a: { id: '10', name: 'Old' } });
+    const helixCalls = [];
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({ 10: { login: 'a', display_name: 'New' } }) }, helixCalls));
+    await refreshNames(env, { now: NOW });
+    expect(new URL(helixCalls[0].url).searchParams.getAll('id')).toEqual(['10']);
+    expect(await channelNames(env.DB)).toEqual({ a: 'New' });
+    expect(await namesOf(env.DB, 'twitch')).toEqual({ 10: 'New' });
+});
+
+test('a community channel that Twitch did not return keeps its name', async () => {
+    const env = makeEnv();
+    const { logs } = quiet();
+    await addChannels(env.DB, { a: { id: '10', name: 'Kept' } });
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({}) }));
+    await refreshNames(env, { now: NOW });
+    expect(await channelNames(env.DB)).toEqual({ a: 'Kept' });
+    expect(summaryOf(logs).twitch.channels).toEqual({ checked: 1, renamed: 0, failed: 0 });
+});
+
+test('a failed Helix request leaves its channels alone and counts them as failed', async () => {
+    const env = makeEnv();
+    const { logs, errors } = quiet();
+    await addChannels(env.DB, { a: { id: '10', name: 'Kept' } });
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: { data: 'no' } }));
+    await refreshNames(env, { now: NOW });
+    expect(await channelNames(env.DB)).toEqual({ a: 'Kept' });
+    expect(errors.mock.calls.length).toBe(1);
+    expect(summaryOf(logs).twitch.channels).toEqual({ checked: 0, renamed: 0, failed: 1 });
+});
+
+test('a stored channel ID in the wrong format is never sent to Twitch, and the other IDs are still refreshed', async () => {
+    const env = makeEnv();
+    const { logs } = quiet();
+    await addLogins(env.DB, 'twitch', ['1']);
+    await addChannels(env.DB, { a: { id: 'bad id', name: 'Kept' }, b: { id: '20', name: 'Old B' } });
+    const helixCalls = [];
+    network.use(
+        twitchTokenHandler(),
+        twitchUsersHandler({ json: helixAnswer({ 1: { login: 'one', display_name: 'One' }, 20: { login: 'b', display_name: 'New B' } }) }, helixCalls)
+    );
+    await refreshNames(env, { now: NOW });
+    expect(helixCalls.length).toBe(1);
+    expect(new URL(helixCalls[0].url).searchParams.getAll('id').sort()).toEqual(['1', '20']);
+    expect(await channelNames(env.DB)).toEqual({ a: 'Kept', b: 'New B' });
+    expect(await namesOf(env.DB, 'twitch')).toEqual({ 1: 'One' });
+    expect(logs.mock.calls.map((call) => JSON.parse(call[0]))).toContainEqual({ task: 'refresh-names', provider: 'twitch', invalidIds: 1 });
+    expect(summaryOf(logs).twitch.channels).toEqual({ checked: 1, renamed: 1, failed: 0 });
+});
+
+test('a community channel that is removed or replaced during the run is not overwritten', async () => {
+    const env = makeEnv();
+    quiet();
+    await addChannels(env.DB, { a: { id: '10', name: 'Old A' }, b: { id: '20', name: 'Old B' } });
+    network.use(
+        twitchTokenHandler(),
+        http.get(PROFILE_URLS.twitch, async ({ request }) => {
+            // The user changes the channels while the request is in flight.
+            await env.DB.batch([
+                env.DB.prepare("UPDATE communities SET twitch_channel_id = NULL, twitch_channel_name = NULL WHERE id = 'a'"),
+                env.DB.prepare("UPDATE communities SET twitch_channel_id = '30', twitch_channel_name = 'Chosen' WHERE id = 'b'"),
+            ]);
+            return HttpResponse.json(helixAnswer({ 10: { login: 'a', display_name: 'New A' }, 20: { login: 'b', display_name: 'New B' } })(request));
+        })
+    );
+    await refreshNames(env, { now: NOW });
+    expect(await channelNames(env.DB)).toEqual({ a: null, b: 'Chosen' });
+});
+
+test('with more than 100 community channels, one run asks for 100 of them', async () => {
+    const env = makeEnv();
+    quiet();
+    const channels = {};
+    for (let index = 0; index < 101; index++) {
+        channels[`c${index}`] = { id: String(1000 + index), name: 'x' };
+    }
+    await addChannels(env.DB, channels);
+    const helixCalls = [];
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({}) }, helixCalls));
+    await refreshNames(env, { now: NOW });
+    expect(helixCalls.map((call) => new URL(call.url).searchParams.getAll('id').length)).toEqual([100]);
+});
+
+test('a full run with channels makes 44 requests', async () => {
+    const env = makeEnv({ DISCORD_BOT_TOKEN: 'bot-token' });
+    quiet();
+    await addLogins(env.DB, 'twitch', Array.from({ length: 1000 }, (_, index) => String(1000 + index)));
+    await addLogins(env.DB, 'discord', Array.from({ length: 100 }, (_, index) => String(5000 + index)));
+    await addChannels(env.DB, { a: { id: '10', name: 'A' } });
+    const calls = recordAllRequests();
+    await refreshNames(env, { now: NOW });
+    expect(calls.length).toBe(44);
+});
+
+test('the channel names are saved in the same batch as the login names', async () => {
+    const env = makeEnv();
+    quiet();
+    await addLogins(env.DB, 'twitch', ['1']);
+    await addChannels(env.DB, { a: { id: '10', name: 'Old A' } });
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({ 1: { login: 'one', display_name: 'One' }, 10: { login: 'a', display_name: 'New A' } }) }));
+    const batch = vi.spyOn(env.DB, 'batch');
+    await refreshNames(env, { now: NOW });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(await channelNames(env.DB)).toEqual({ a: 'New A' });
+    expect(await namesOf(env.DB, 'twitch')).toEqual({ 1: 'One' });
+});
+
+test('a failing list of channels is logged, and the logins are still refreshed', async () => {
+    const env = makeEnv();
+    const { errors } = quiet();
+    await addLogins(env.DB, 'twitch', ['1']);
+    network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({ 1: { login: 'one', display_name: 'One' } }) }));
+    const failingDb = new Proxy(env.DB, {
+        get(target, name) {
+            if (name === 'prepare') {
+                return (sql) => {
+                    if (sql.includes('twitch_channel_id IS NOT NULL')) {
+                        throw new Error('D1 is down');
+                    }
+                    return target.prepare(sql);
+                };
+            }
+            const value = target[name];
+            return typeof value === 'function' ? value.bind(target) : value;
+        },
+    });
+    await refreshNames({ ...env, DB: failingDb }, { now: NOW });
+    expect(await namesOf(env.DB, 'twitch')).toEqual({ 1: 'One' });
+    expect(errors.mock.calls).toEqual([['Channel list failed', { provider: 'twitch', name: 'Error', message: 'D1 is down' }]]);
+});
+
+describe('the channel limit warning', () => {
+    async function runWithChannels(total) {
+        const env = makeEnv();
+        quiet();
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const channels = {};
+        for (let index = 0; index < total; index++) {
+            channels[`c${index}`] = { id: String(1000 + index), name: 'x' };
+        }
+        await addChannels(env.DB, channels);
+        network.use(twitchTokenHandler(), twitchUsersHandler({ json: helixAnswer({}) }));
+        await refreshNames(env, { now: NOW });
+        return warn;
+    }
+
+    test('warns only that the limit is near at exactly the limit', async () => {
+        const warn = await runWithChannels(MAX_CHANNELS_PER_RUN);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(warn.mock.calls[0][0]).warning).toBe('channel-limit-near');
+    });
+
+    test('does not warn below the banner threshold', async () => {
+        const warn = await runWithChannels(CHANNELS_WARNING_AT - 1);
+        expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('warns at the banner threshold, with the count and the limit', async () => {
+        const warn = await runWithChannels(CHANNELS_WARNING_AT);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(warn.mock.calls[0][0])).toEqual({
+            task: 'refresh-names',
+            warning: 'channel-limit-near',
+            count: CHANNELS_WARNING_AT,
+            limit: MAX_CHANNELS_PER_RUN,
+        });
+        expect(JSON.stringify(warn.mock.calls)).not.toContain('twitch-client');
+    });
+
+    test('warns that the limit is reached when channels may be left out', async () => {
+        const warn = await runWithChannels(MAX_CHANNELS_PER_RUN + 1);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(warn.mock.calls[0][0])).toEqual({
+            task: 'refresh-names',
+            warning: 'channel-limit-reached',
+            count: MAX_CHANNELS_PER_RUN + 1,
+            limit: MAX_CHANNELS_PER_RUN,
+        });
+    });
 });

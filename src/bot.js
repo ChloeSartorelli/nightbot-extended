@@ -2,6 +2,7 @@
 // Never add Hono's logger() or any other middleware that logs the URL, the path, or the query.
 import { Hono } from 'hono';
 import { methodNotAllowed } from 'hono/method-not-allowed';
+import { logFailure } from './log.js';
 import { parseNightbotHeader } from './nightbot.js';
 import { SECRET_LENGTH, sha256Hex } from './crypto.js';
 import { InvalidUsageError } from './features/errors.js';
@@ -32,7 +33,7 @@ export function createBot(actions) {
     }));
     app.notFound((c) => c.text('Not found', 404));
     app.onError((error, c) => {
-        console.error(error);
+        logFailure('Request failed', error);
         return replyText(c, 'Something went wrong.');
     });
 

@@ -38,20 +38,24 @@ There's also a web portal where communities and features can be managed, includi
 ### Portal
 
 - System owners create communities. A community's secret is shown once, when the community is created or its secret is rotated. Only a hash is stored. For who can rotate a secret, see [People and roles](docs/01_people-and-roles.md).
+- A community can have one Twitch channel, and each Twitch channel can belong to one community only. Who can set it is in [People and roles](docs/01_people-and-roles.md).
 - Features are shared by chat and the portal. For example, quotes can be managed with chat commands and in the portal at Communities -> your community -> Quotes. The portal is open to that community's editors and admins, and system owners.
 - All features are toggled off by default in every community. An admin or system owner turns each one on or off with the checkboxes on the community page. Turning a feature off keeps its data. That feature's chat commands stop working until it is turned on again. Its main portal page, Setup page, and Usage page still open, but the main page is read-only. Its other portal pages stop working. A feature can list some of them as still available.
 - People sign in with Twitch or Discord. The portal stores their provider IDs and display names, never a password.
   - Sign-in is by invite only. See [People and roles](docs/01_people-and-roles.md).
   - One person is one user, with one or more logins (a Twitch account, a Discord account, or both). A person can add a second login on their account page.
-- A cron trigger runs every hour to refresh the display names of due logins. Discord names are refreshed only if you set the optional bot token.
-  - A login is due when it was never checked, or was last checked 24 hours or more ago. So a login is checked about once a day, up to the limits in the next point. A login also counts as checked when its name comes from the provider at sign-in, or when the login is added.
-  - Each run checks up to 800 Twitch logins and 35 Discord logins. That is up to 19,200 Twitch logins and 840 Discord logins a day. These numbers come from the constants at the top of `src/refresh-names.js`.
+- A cron trigger runs the name refresh every hour. It updates the names of due logins and of community Twitch channels. Discord names are refreshed only if you set the optional bot token.
+  - A login is due when it was never checked, or was last checked 24 hours or more ago. Each login is therefore checked about once a day, within the limits below. A login also counts as checked when its name comes from the provider at sign-in, or when the login is added.
+  - Each run checks up to `TWITCH_USER_REQUESTS` x `TWITCH_IDS_PER_REQUEST` Twitch IDs (logins and channels together). These constants are at the top of `src/refresh-names.js`. The comment above them shows that one run stays within `SUBREQUEST_LIMIT` (in `src/limits.js`).
+  - Each run checks up to `DISCORD_LOOKUPS_PER_RUN` Discord logins.
+  - Each run checks up to `MAX_CHANNELS_PER_RUN` community channels (in `src/limits.js`). It renames the channels whose names changed on Twitch.
+- When the number of channels nears its limit, the run logs a warning and system owners see a banner. See [If a capacity banner shows](docs/03_maintenance.md#if-a-capacity-banner-shows).
 
 ## Docs
 
 - [Setup](docs/00_setup.md): prerequisites, then deploying the Worker and connecting Nightbot.
 - [People and roles](docs/01_people-and-roles.md): invites, roles, and who can do what in the portal.
 - [Live test checklist](docs/02_live-test-checklist.md): checks to run once after setup.
-- [Updates, backups, rotating a secret, and removing a community](docs/03_maintenance.md): deploying updates, and looking after the database and the community secrets.
+- [Maintenance](docs/03_maintenance.md): deploying updates, and looking after the database, the secrets, and the limits.
 - [Adding a feature](docs/04_adding-a-feature.md): the rules for code in this repository, and how to add chat commands and portal pages.
 - [Running tests](docs/05_running-tests.md): how the Worker and browser tests run, and the first-time browser install.

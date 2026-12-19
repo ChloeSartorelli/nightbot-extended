@@ -4,4 +4,4 @@ export const SLUG_SOURCE = `[a-z0-9-]{1,${SLUG_MAX_LENGTH}}`;
 export const SLUG_PATTERN = new RegExp(`^${SLUG_SOURCE}$`);
 
 // Names under /c/<community>/ that the portal uses itself. A feature cannot use them as an ID.
-export const RESERVED_COMMUNITY_PATHS = ['people', 'features', 'secret'];
+export const RESERVED_COMMUNITY_PATHS = ['people', 'features', 'secret', 'channel'];

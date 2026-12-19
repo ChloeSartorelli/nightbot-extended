@@ -114,7 +114,7 @@ test('accepting needs a signed-in user and does not use the invite otherwise', a
 
 test('the community name in an invite is escaped', async () => {
     const env = makePortalEnv();
-    await env.DB.prepare("INSERT INTO communities VALUES ('x', '<script>x</script>', 'h')").run();
+    await env.DB.prepare("INSERT INTO communities (id, name, secret_hash) VALUES ('x', '<script>x</script>', 'h')").run();
     const owner = await signIn(env, { owner: true });
     const { token } = await insertInvite(env.DB, { role: 'editor', communityId: 'x', createdBy: owner.user.id });
     const { body } = await get(env, `/invite/${token}`);

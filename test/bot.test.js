@@ -311,13 +311,23 @@ test('thrown errors reply Something went wrong. and the error is logged without 
     expect(response.status).toBe(200);
     expect(body).toBe('Something went wrong.');
     expect(errors.mock.calls.length).toBe(1);
-    expect(errors.mock.calls[0][0]).toBe(thrown);
+    expect(errors.mock.calls[0][1]).toMatchObject({ name: 'Error', message: 'boom' });
     for (const entry of [...errors.mock.calls, ...logs.mock.calls]) {
         for (const argument of entry) {
             expect(String(argument)).not.toContain(SECRET);
             expect(JSON.stringify(argument)).not.toContain(SECRET);
         }
     }
+});
+
+test('the error log does not contain the cause of an error', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const thrown = new Error('boom', { cause: { body: { access_token: 'leaked-token' } } });
+    const actions = stubActions({ test: stub(async () => { throw thrown; }) });
+    await call(makeRequest(), { actions });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain('leaked-token');
+    expect(errors.mock.calls[0]).not.toContain(thrown);
 });
 
 test('a database failure replies Something went wrong.', async () => {

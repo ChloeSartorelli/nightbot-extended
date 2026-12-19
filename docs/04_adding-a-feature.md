@@ -26,6 +26,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
 - A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes. Do not drop or rename them in the same update as the code change.
 - Do not put SQL comments in a migration. The D1 dashboard console does not run a pasted file that has them. Explain the schema in [Database tables](#database-tables) instead.
 - JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
+- In Worker code, log a caught error with `logFailure()` in `src/log.js`. Never log the error object or its stack. See the comment on `logFailure()` for the reason.
 
 ## The feature module
 
@@ -111,6 +112,10 @@ Every table that holds community data must have a `community_id` column with `RE
 Community names are unique. The comparison ignores the case of A-Z only (SQLite `NOCASE`).
 
 All timestamps are UTC text from `datetime('now')`, for example `2026-12-01 09:30:00`.
+
+`communities.twitch_channel_id` is unique, so a Twitch channel belongs to at most one community. A feature reads the channel with `getTwitchChannel()` in `src/portal/store/communities.js`.
+
+`communities.twitch_channel_id` and `twitch_channel_name` are both set or both `NULL`.
 
 Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, and `invites.token_hash`.
 

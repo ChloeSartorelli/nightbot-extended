@@ -12,6 +12,7 @@ const TABS = [
     { id: 'features', label: 'Features', path: '', permission: null },
     { id: 'people', label: 'People', path: '/people', permission: 'viewPeople' },
     { id: 'secret', label: 'Secret', path: '/secret', permission: 'rotateSecret' },
+    { id: 'channel', label: 'Twitch channel', path: '/channel', permission: 'setTwitchChannel' },
 ];
 
 function visibleTabs(c, community) {
@@ -39,7 +40,7 @@ function tabBar(community, tabs, currentId) {
     return <nav class="tabs" aria-label="Community sections"><ul class="plain">{links}</ul></nav>;
 }
 
-// Renders a community page. `tabId` is "features", "people", or "secret".
+// Renders a community page. `tabId` is "features", "people", "secret", or "channel".
 // `content` is the content of the tab. It comes after the <h2> that names the tab.
 // The tab bar shows only when the user can see more than one tab. The <h2> is visually hidden when the tab bar shows.
 export function communityPage(c, tabId, content, status = 200) {

@@ -1,4 +1,4 @@
-# Updates, backups, rotating a secret, and removing a community
+# Maintenance
 
 ## Deploying an update
 
@@ -24,3 +24,11 @@ Do this for one community at a time.
 
 1. In the portal, open Communities. Press Delete next to the community. In the box that opens, type the community's name and press "Delete community". This also deletes its quotes, feature settings, roles, and pending invites. Users whose only role was in that community are deleted too. It cannot be undone.
 2. Delete its Nightbot base commands.
+
+## If a capacity banner shows
+
+System owners see a banner when the number of communities with a Twitch channel nears or passes the number that one hourly run can check. The run logs a warning too.
+
+The limit is `MAX_CHANNELS_PER_RUN` in `src/limits.js`. The banner starts at `CHANNELS_WARNING_AT`. Over the limit, every run leaves out the channels with the highest IDs until the count drops. Their names stop updating.
+
+One run's Helix and D1 requests must stay under the Cloudflare subrequest limit (`SUBREQUEST_LIMIT`), which is why there is a cap. The comment at the top of `src/refresh-names.js` shows how they fit. To get under the limit, remove the Twitch channel from communities that no longer need it.

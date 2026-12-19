@@ -68,6 +68,7 @@ test('the cron trigger finishes and logs an error when the database fails', asyn
     await expect(worker.scheduled({ cron: '17 * * * *', scheduledTime: Date.now() }, env, ctx)).resolves.toBeUndefined();
     await waitOnExecutionContext(ctx);
     expect(errors.mock.calls).toEqual([
+        ['Channel list failed', { provider: 'twitch', name: 'Error', message: 'db down' }],
         ['Name refresh failed', { provider: 'twitch', name: 'Error', message: 'db down' }],
         ['Name refresh failed', { provider: 'discord', name: 'Error', message: 'db down' }],
     ]);

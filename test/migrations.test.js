@@ -240,3 +240,25 @@ test('community_features: deleting a community deletes its rows', async () => {
     const { results } = await db.prepare('SELECT community_id FROM community_features').all();
     expect(results).toEqual([{ community_id: 'b' }]);
 });
+
+test('communities: a Twitch channel ID can belong to one community only, and many communities can have none', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h1');
+    await insertCommunity(db, 'b', 'h2');
+    await insertCommunity(db, 'c', 'h3');
+    const set = (id, channelId) => db.prepare('UPDATE communities SET twitch_channel_id = ?, twitch_channel_name = ? WHERE id = ?').bind(channelId, channelId && `Channel ${channelId}`, id).run();
+    await set('a', '10');
+    await expect(set('b', '10')).rejects.toThrow(/UNIQUE constraint failed: communities\.twitch_channel_id/);
+    await set('b', '11');
+    expect((await db.prepare('SELECT COUNT(*) AS total FROM communities WHERE twitch_channel_id IS NULL').first()).total).toBe(1);
+});
+
+test('communities: the Twitch channel ID and name are both set or both empty', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'h1');
+    const set = (id, name) => db.prepare("UPDATE communities SET twitch_channel_id = ?, twitch_channel_name = ? WHERE id = 'a'").bind(id, name).run();
+    await expect(set('10', null)).rejects.toThrow(/CHECK constraint failed/);
+    await expect(set(null, 'Name')).rejects.toThrow(/CHECK constraint failed/);
+    await set('10', 'Name');
+    await set(null, null);
+});

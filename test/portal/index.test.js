@@ -208,7 +208,7 @@ test('a database failure returns a 500 error page with the headers, and logs the
     expect(body).toContain('<div class="flash error" role="alert" tabindex="-1">Something went wrong. If you were saving a change, check whether it was saved, then try again.</div>');
     expect(body).toContain('<title>Error: Something went wrong - Nightbot Extended</title>');
     expectSecurityHeaders(response);
-    expect(errors.mock.calls[0][0].message).toBe('db down');
+    expect(errors.mock.calls[0][1].message).toBe('db down');
 });
 
 // Routes under /c/:community.
@@ -541,5 +541,14 @@ test('any other thrown error gives the 500 page, and is logged', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { response } = await getThrown(new Error('bug'));
     expect(response.status).toBe(500);
-    expect(errors.mock.calls[0][0].message).toBe('bug');
+    expect(errors.mock.calls[0][1].message).toBe('bug');
+});
+
+test('the error log does not contain the cause of an error', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const thrown = new Error('bug', { cause: { body: { access_token: 'leaked-token' } } });
+    const { response } = await getThrown(thrown);
+    expect(response.status).toBe(500);
+    expect(JSON.stringify(errors.mock.calls)).not.toContain('leaked-token');
+    expect(errors.mock.calls[0]).not.toContain(thrown);
 });

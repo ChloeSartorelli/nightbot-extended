@@ -2,7 +2,7 @@
 
 Open a community in the portal, then open its People tab.
 
-- System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, and edit every community. There is always at least one system owner.
+- System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, set a community's Twitch channel (in the Twitch channel tab), and edit every community. There is always at least one system owner.
 - Admin: can edit their community, turn its features on or off, rotate its secret (in the Secret tab), and invite and remove editors in it. Admins cannot touch other admins or system owners.
 - Editor: can edit their community only.
 

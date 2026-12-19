@@ -164,3 +164,76 @@ export async function deleteCommunity(db, id) {
         ...pruneUsersWithoutAccess(db),
     ]);
 }
+
+// Returns the Twitch channel of the community as { id, name }, or null if it has none.
+export async function getTwitchChannel(db, communityId) {
+    const row = await db
+        .prepare('SELECT twitch_channel_id, twitch_channel_name FROM communities WHERE id = ?')
+        .bind(communityId)
+        .first();
+    if (!row || row.twitch_channel_id === null) {
+        return null;
+    }
+    return { id: row.twitch_channel_id, name: row.twitch_channel_name };
+}
+
+// Sets the Twitch channel of the community. `channel` is { id, name }. Returns one of:
+//   { status: 'saved' }
+//   { status: 'taken', takenBy: { id, name } }  Another community has the channel.
+//   { status: 'notFound' }                      There is no such community.
+export async function setTwitchChannel(db, communityId, { id, name }) {
+    // The update changes nothing if another community has the channel.
+    const update = db
+        .prepare(
+            'UPDATE communities SET twitch_channel_id = ?, twitch_channel_name = ? WHERE id = ? ' +
+            'AND NOT EXISTS (SELECT 1 FROM communities WHERE twitch_channel_id = ? AND id != ?)'
+        )
+        .bind(id, name, communityId, id, communityId);
+    const holderQuery = db
+        .prepare('SELECT id, name FROM communities WHERE twitch_channel_id = ? AND id != ?')
+        .bind(id, communityId);
+    // The SELECT is in the same batch and transaction as the update, so no other request can change the data between them.
+    const [result, holderResult] = await db.batch([update, holderQuery]);
+    if (result.meta.changes === 1) {
+        return { status: 'saved' };
+    }
+    const holder = holderResult.results[0];
+    if (holder !== undefined) {
+        return { status: 'taken', takenBy: { id: holder.id, name: holder.name } };
+    }
+    // The update changed nothing and no other community has the channel, so the community does not exist.
+    return { status: 'notFound' };
+}
+
+// Removes the Twitch channel of the community.
+export async function clearTwitchChannel(db, communityId) {
+    await db
+        .prepare('UPDATE communities SET twitch_channel_id = NULL, twitch_channel_name = NULL WHERE id = ?')
+        .bind(communityId)
+        .run();
+}
+
+// Returns the Twitch channels of up to `limit` communities, as [{ id, name }], ordered by ID.
+export async function listTwitchChannels(db, { limit }) {
+    const { results } = await db
+        .prepare(
+            'SELECT twitch_channel_id, twitch_channel_name FROM communities ' +
+            'WHERE twitch_channel_id IS NOT NULL ORDER BY twitch_channel_id LIMIT ?'
+        )
+        .bind(limit)
+        .all();
+    return results.map((row) => ({ id: row.twitch_channel_id, name: row.twitch_channel_name }));
+}
+
+// Returns the statements that save new channel names, for the caller to run in a batch.
+// `names` is a Map of channel ID -> new display name. A channel that was removed or replaced
+// since it was listed matches no row, so it is not overwritten.
+export function twitchChannelNameStatements(db, names) {
+    const statements = [];
+    for (const [channelId, name] of names) {
+        statements.push(
+            db.prepare('UPDATE communities SET twitch_channel_name = ? WHERE twitch_channel_id = ?').bind(name, channelId)
+        );
+    }
+    return statements;
+}

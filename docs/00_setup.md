@@ -59,7 +59,7 @@ The script stops with an error that names the variable if a value is missing or 
 Leave `assets` and `triggers` in `wrangler.jsonc` as they are:
 
 - `assets` serves the static files in `public/`.
-- `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due.
+- `triggers.crons` sets when the name refresh runs. Keep it hourly, because each run takes only the logins that are due. Each run also checks the names of community Twitch channels. For capacity warnings, see [If a capacity banner shows](03_maintenance.md#if-a-capacity-banner-shows).
 
 ### e. Create the tables
 

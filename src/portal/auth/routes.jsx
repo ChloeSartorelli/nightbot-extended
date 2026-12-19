@@ -5,6 +5,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { isFromPortal } from './fetch-site.js';
 import { fetchProfile, getProvider, tokenRequestOptions } from './providers.js';
 import { TOKEN_PATTERN } from '../../crypto.js';
+import { logFailure } from '../../log.js';
 import {
     SESSION_COOKIE,
     SESSION_MAX_AGE_SECONDS,
@@ -112,11 +113,10 @@ export async function handleCallback(c) {
         if (!(error instanceof LoginError)) {
             throw error;
         }
-        // Log only the messages, and the cause's name and error code. Never log tokens, OAuth codes, or secrets.
+        // The cause adds only its name, error code, and message. Never log tokens, OAuth codes, or secrets.
         const { cause } = error;
-        console.error('Login failed', {
+        logFailure('Login failed', error, {
             provider: provider.id,
-            message: error.message,
             cause: cause ? { name: cause.name, code: cause.code, message: cause.message } : undefined,
         });
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);

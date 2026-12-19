@@ -1,18 +1,24 @@
 import { describe, expect, test } from 'vitest';
 import { env } from 'cloudflare:workers';
 import { makeUser } from '../../helpers/users.js';
+import { count } from '../../helpers/portal.js';
 import { sha256Hex } from '../../../src/crypto.js';
 import { SLUG_PATTERN } from '../../../src/portal/slugs.js';
 import {
     MAX_NAME_LENGTH,
+    clearTwitchChannel,
     cleanName,
     createCommunity,
     deleteCommunity,
     getCommunity,
+    getTwitchChannel,
     listCommunities,
     listCommunitiesFor,
+    listTwitchChannels,
     renameCommunity,
     rotateSecret,
+    twitchChannelNameStatements,
+    setTwitchChannel,
     slugFromName,
 } from '../../../src/portal/store/communities.js';
 
@@ -318,4 +324,97 @@ test('deleteCommunity deletes users who then have no owner flag and no role, and
     expect((await db.prepare('SELECT COUNT(*) AS total FROM sessions').first()).total).toBe(0);
     const invites = await db.prepare('SELECT token_hash FROM invites').all();
     expect(invites.results.map((row) => row.token_hash)).toEqual(['from-kept']);
+});
+
+describe('Twitch channel', () => {
+    function setChannelColumns(db, id, channelId, name) {
+        return db
+            .prepare('UPDATE communities SET twitch_channel_id = ?, twitch_channel_name = ? WHERE id = ?')
+            .bind(channelId, name, id)
+            .run();
+    }
+
+    test('getTwitchChannel returns null without a channel or a community, and { id, name } with one', async () => {
+        await insertCommunity(env.DB, 'a');
+        expect(await getTwitchChannel(env.DB, 'a')).toBe(null);
+        expect(await getTwitchChannel(env.DB, 'missing')).toBe(null);
+        await setChannelColumns(env.DB, 'a', '10', 'Chan');
+        expect(await getTwitchChannel(env.DB, 'a')).toEqual({ id: '10', name: 'Chan' });
+    });
+
+    test('setTwitchChannel stores the channel', async () => {
+        await insertCommunity(env.DB, 'a');
+        expect(await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' })).toEqual({ status: 'saved' });
+        expect(await getTwitchChannel(env.DB, 'a')).toEqual({ id: '10', name: 'Chan' });
+    });
+
+    test('setTwitchChannel can replace the channel and can set the same channel again', async () => {
+        await insertCommunity(env.DB, 'a');
+        await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' });
+        expect(await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' })).toEqual({ status: 'saved' });
+        expect(await setTwitchChannel(env.DB, 'a', { id: '11', name: 'Other' })).toEqual({ status: 'saved' });
+        expect(await getTwitchChannel(env.DB, 'a')).toEqual({ id: '11', name: 'Other' });
+    });
+
+    test('setTwitchChannel reports the community that has the channel, and changes nothing', async () => {
+        await insertCommunity(env.DB, 'a', 'Alpha');
+        await insertCommunity(env.DB, 'b', 'Beta');
+        await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' });
+        expect(await setTwitchChannel(env.DB, 'b', { id: '10', name: 'Chan' })).toEqual({ status: 'taken', takenBy: { id: 'a', name: 'Alpha' } });
+        expect(await getTwitchChannel(env.DB, 'b')).toBe(null);
+    });
+
+    test('setTwitchChannel reports a community that does not exist', async () => {
+        expect(await setTwitchChannel(env.DB, 'missing', { id: '10', name: 'Chan' })).toEqual({ status: 'notFound' });
+    });
+
+    test('clearTwitchChannel removes the channel and lets another community take it', async () => {
+        await insertCommunity(env.DB, 'a');
+        await insertCommunity(env.DB, 'b');
+        await setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' });
+        await clearTwitchChannel(env.DB, 'a');
+        expect(await getTwitchChannel(env.DB, 'a')).toBe(null);
+        expect(await setTwitchChannel(env.DB, 'b', { id: '10', name: 'Chan' })).toEqual({ status: 'saved' });
+    });
+
+    test('listTwitchChannels returns the channels ordered by ID, up to the limit, and skips communities without one', async () => {
+        for (const id of ['a', 'b', 'c', 'd']) {
+            await insertCommunity(env.DB, id);
+        }
+        await setChannelColumns(env.DB, 'a', '3', 'A');
+        await setChannelColumns(env.DB, 'b', '1', 'B');
+        await setChannelColumns(env.DB, 'c', '2', 'C');
+        expect(await listTwitchChannels(env.DB, { limit: 10 })).toEqual([
+            { id: '1', name: 'B' },
+            { id: '2', name: 'C' },
+            { id: '3', name: 'A' },
+        ]);
+        expect(await listTwitchChannels(env.DB, { limit: 1 })).toEqual([{ id: '1', name: 'B' }]);
+    });
+
+    test('twitchChannelNameStatements renames only the channels in the map when they run in a batch', async () => {
+        await insertCommunity(env.DB, 'a');
+        await insertCommunity(env.DB, 'b');
+        await setChannelColumns(env.DB, 'a', '1', 'Old');
+        await setChannelColumns(env.DB, 'b', '2', 'Untouched');
+        await env.DB.batch(twitchChannelNameStatements(env.DB, new Map([['1', 'New'], ['99', 'No such channel']])));
+        expect(await getTwitchChannel(env.DB, 'a')).toEqual({ id: '1', name: 'New' });
+        expect(await getTwitchChannel(env.DB, 'b')).toEqual({ id: '2', name: 'Untouched' });
+    });
+
+    test('twitchChannelNameStatements gives no statements for no names', () => {
+        expect(twitchChannelNameStatements(env.DB, new Map())).toEqual([]);
+    });
+
+    test('setTwitchChannel does not let a channel belong to two communities, even when both set it at once', async () => {
+        await insertCommunity(env.DB, 'a', 'Alpha');
+        await insertCommunity(env.DB, 'b', 'Beta');
+        const results = await Promise.all([
+            setTwitchChannel(env.DB, 'a', { id: '10', name: 'Chan' }),
+            setTwitchChannel(env.DB, 'b', { id: '10', name: 'Chan' }),
+        ]);
+        expect(results.filter((result) => result.status === 'saved')).toHaveLength(1);
+        expect(results.filter((result) => result.status === 'taken')).toHaveLength(1);
+        expect(await count(env, 'communities', 'twitch_channel_id = ?', '10')).toBe(1);
+    });
 });

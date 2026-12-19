@@ -32,6 +32,9 @@ const RULES = {
     // See and edit a community's data. { communityId }
     editCommunity: (access, { communityId }) => access.isOwner || access.roles.has(communityId),
 
+    // Set the Twitch channel of a community.
+    setTwitchChannel: (access) => access.isOwner,
+
     // See a community's people and pending invites. { communityId }
     viewPeople: (access, { communityId }) => access.isOwner || access.roles.get(communityId) === 'admin',
 

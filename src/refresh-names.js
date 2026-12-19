@@ -1,15 +1,17 @@
 // Refreshes login display names. Runs from the Worker's cron trigger, every hour.
 //
-// Twitch: one app access token (client credentials), then Helix "Get Users" in batches of IDs.
+// Twitch: one app access token (client credentials), then Helix "Get Users" in batches of TWITCH_IDS_PER_REQUEST IDs.
+// The IDs of the community Twitch channels go in the same requests as the login IDs.
 // Discord: only when DISCORD_BOT_TOKEN is set. One request per user, one after the other.
 //
-// A run on the free plan can make 50 subrequests. D1 queries count toward the 50, and a
-// db.batch() counts as one query. See https://developers.cloudflare.com/d1/platform/limits/
-// One run uses 44 requests: 1 token, 8 Helix, and 35 Discord. It also makes 4 D1 queries:
-// 2 lists and 2 save batches. The total is 48, under the limit of 50.
-// The constants below set these numbers.
-//
-// Each run takes the logins that listDueLogins() returns as due.
+// Each run stays within SUBREQUEST_LIMIT (see src/limits.js), and keeps a spare subrequest.
+// A run makes these subrequests, at most:
+//   - TWITCH_TOKEN_REQUESTS for the app access token.
+//   - TWITCH_USER_REQUESTS for Helix "Get Users".
+//   - DISCORD_LOOKUPS_PER_RUN for Discord.
+//   - D1_QUERIES_PER_RUN for D1:
+//       - Twitch uses three: the channel list, the login list, and one save batch for login and channel names.
+//       - Discord uses two: the login list and the save batch.
 //
 // A login is marked as checked when:
 //   - The provider answered for it (see lookupDiscordUser() for Discord). A Twitch login that
@@ -18,25 +20,32 @@
 // A login is retried in the next hourly run when:
 //   - The request for it threw or failed.
 //   - The Discord lookups stopped before it (see lookupDiscordUser()).
+// A community channel in a failed request is not renamed. The next run checks it again.
 // A name that the provider does not return is left alone.
-import * as oauth from 'oauth4webapi';
+import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN, SUBREQUEST_LIMIT } from './limits.js';
+import { logCapacityWarning, logFailure } from './log.js';
 import {
     REQUEST_TIMEOUT_MS,
     TWITCH_IDS_PER_REQUEST,
     discordBotHeaders,
     discordUserUrl,
     displayNameFromUser,
+    fetchTwitchUsers,
+    getAppAccessToken,
     getProvider,
     isValidProviderId,
-    tokenRequestOptions,
     twitchUsersUrl,
 } from './portal/auth/providers.js';
+import { listTwitchChannels, twitchChannelNameStatements } from './portal/store/communities.js';
 import { listDueLogins, saveRefreshResults } from './portal/store/users.js';
 
-const FETCH_LIMIT = 44;
+export const D1_QUERIES_PER_RUN = 5;
+const SPARE_SUBREQUESTS = 1;
+const FETCH_LIMIT = SUBREQUEST_LIMIT - D1_QUERIES_PER_RUN - SPARE_SUBREQUESTS;
 const TWITCH_TOKEN_REQUESTS = 1;
 const TWITCH_USER_REQUESTS = 8;
 const DISCORD_LOOKUPS_PER_RUN = FETCH_LIMIT - TWITCH_TOKEN_REQUESTS - TWITCH_USER_REQUESTS;
+const TWITCH_IDS_PER_RUN = TWITCH_IDS_PER_REQUEST * TWITCH_USER_REQUESTS;
 
 // An ID in the wrong format can never match a provider user. Such a login counts as checked
 // and is not sent to the provider.
@@ -44,7 +53,14 @@ function hasValidId(login) {
     return isValidProviderId(login.providerUserId);
 }
 
-// Logs how many logins had a bad ID in this run. It logs the count only, never the IDs.
+// A stored channel ID in the wrong format is not sent to Twitch. twitchUsersUrl() throws on such an ID,
+// and the whole request would fail. Only a manual database edit can store such an ID,
+// because lookupChannel() in src/portal/pages/channel.jsx checks the ID before it is saved.
+function hasValidChannelId(channel) {
+    return isValidProviderId(channel.id);
+}
+
+// Logs how many logins and community channels had a bad ID in this run. It logs the count only, never the IDs.
 function logInvalidIds(provider, invalidIds) {
     if (invalidIds > 0) {
         console.log(JSON.stringify({ task: 'refresh-names', provider, invalidIds }));
@@ -59,101 +75,151 @@ export async function refreshNames(env, { now = Date.now() } = {}) {
     console.log(JSON.stringify({ task: 'refresh-names', ...summary }));
 }
 
-// Logs only the error type and message.
-function logFailure(provider, error) {
-    console.error('Name refresh failed', { provider, name: error?.name, message: error?.message });
-}
-
 // One provider failing must not stop the other.
 async function runPart(provider, run) {
     try {
         return await run();
     } catch (error) {
-        logFailure(provider, error);
+        logFailure('Name refresh failed', error, { provider });
         return { error: true };
     }
 }
 
-// Both refresh functions return { checked, renamed, failed } (Discord adds `stopped`), or { skipped: true }.
+// Lists the community channels. If the list fails, it logs the failure and returns an empty list,
+// so the login refresh still runs. The query reads one row more than the limit.
+// That extra row shows that a channel is left out. The warning count is therefore at most MAX_CHANNELS_PER_RUN + 1.
+async function listChannels(env) {
+    let channels;
+    try {
+        channels = await listTwitchChannels(env.DB, { limit: MAX_CHANNELS_PER_RUN + 1 });
+    } catch (error) {
+        logFailure('Channel list failed', error, { provider: 'twitch' });
+        return [];
+    }
+    logCapacityWarning('refresh-names', 'channel', channels.length, {
+        warningAt: CHANNELS_WARNING_AT,
+        limit: MAX_CHANNELS_PER_RUN,
+    });
+    return channels.slice(0, MAX_CHANNELS_PER_RUN);
+}
+
+// Compares the names that the provider returned with the saved names.
+// `entries` is a list of { id, name }. Returns
+//   checkedIds: the IDs that the provider answered for.
+//   changed:    a Map of ID -> new name, for the entries whose name is different.
+// A name that the provider does not return is left alone.
+function findNameChanges(entries, names, answeredIds) {
+    const checkedIds = [];
+    const changed = new Map();
+    for (const { id, name: savedName } of entries) {
+        if (!answeredIds.has(id)) {
+            continue;
+        }
+        checkedIds.push(id);
+        const name = names.get(id);
+        if (name !== undefined && name !== savedName) {
+            changed.set(id, name);
+        }
+    }
+    return { checkedIds, changed };
+}
+
+// Returns { checked, renamed, failed, channels: { checked, renamed, failed } }, or { skipped: true }.
+// Each run first lists the community channels, up to MAX_CHANNELS_PER_RUN. It checks all of them every run.
+// Due logins from listDueLogins() fill the Helix IDs that are left.
 async function refreshTwitch(env, now) {
     const provider = getProvider(env, 'twitch');
     if (!provider) {
         return { skipped: true };
     }
-    const logins = await listDueLogins(env.DB, 'twitch', { limit: TWITCH_IDS_PER_REQUEST * TWITCH_USER_REQUESTS, now });
-    if (logins.length === 0) {
-        return { checked: 0, renamed: 0, failed: 0 };
+    const channels = await listChannels(env);
+    const logins = await listDueLogins(env.DB, 'twitch', { limit: TWITCH_IDS_PER_RUN - channels.length, now });
+    if (logins.length === 0 && channels.length === 0) {
+        return { checked: 0, renamed: 0, failed: 0, channels: { checked: 0, renamed: 0, failed: 0 } };
     }
 
-    const accessToken = await getAppAccessToken(provider);
+    // Only IDs in the right format go to Twitch. A login with a bad ID counts as checked.
+    const validLogins = [];
+    const invalidIds = [];
+    for (const login of logins) {
+        if (hasValidId(login)) {
+            validLogins.push(login);
+        } else {
+            invalidIds.push(login.providerUserId);
+        }
+    }
+    const validChannels = channels.filter(hasValidChannelId);
+    const invalidChannelCount = channels.length - validChannels.length;
+    logInvalidIds('twitch', invalidIds.length + invalidChannelCount);
 
-    // New names, keyed by provider user ID.
-    const changed = new Map();
-    const checkedIds = [];
+    // One list of IDs for both. A login and a channel can be the same Twitch user.
+    const ids = new Set(validChannels.map((channel) => channel.id));
+    for (const login of validLogins) {
+        ids.add(login.providerUserId);
+    }
+    const { names, answeredIds, failed } = await fetchTwitchNamesInBatches(provider, [...ids]);
+
+    // A login that Twitch did not return is checked too, because Twitch answered.
+    const loginChanges = findNameChanges(
+        validLogins.map((login) => ({ id: login.providerUserId, name: login.displayName })),
+        names,
+        answeredIds
+    );
+    const checkedIds = [...loginChanges.checkedIds, ...invalidIds];
+    const channelChanges = findNameChanges(validChannels, names, answeredIds);
+
+    // One save batch for the login and channel results.
+    await saveRefreshResults(env.DB, 'twitch', {
+        checkedIds,
+        names: loginChanges.changed,
+        extraStatements: twitchChannelNameStatements(env.DB, channelChanges.changed),
+    }, now);
+    return {
+        checked: checkedIds.length,
+        renamed: loginChanges.changed.size,
+        failed,
+        channels: {
+            checked: channelChanges.checkedIds.length,
+            renamed: channelChanges.changed.size,
+            failed: validChannels.length - channelChanges.checkedIds.length,
+        },
+    };
+}
+
+// Asks Twitch for the IDs in requests of TWITCH_IDS_PER_REQUEST. Returns
+//   names:       a Map of Twitch user ID -> cleaned display name, for the users that Twitch returned.
+//   answeredIds: a Set of the IDs in the requests that Twitch answered.
+//   failed:      how many requests failed.
+async function fetchTwitchNamesInBatches(provider, ids) {
+    const names = new Map();
+    const answeredIds = new Set();
     let failed = 0;
-    let invalidIds = 0;
-    for (let start = 0; start < logins.length; start += TWITCH_IDS_PER_REQUEST) {
-        const chunk = logins.slice(start, start + TWITCH_IDS_PER_REQUEST);
-        const validIds = chunk.filter(hasValidId).map((login) => login.providerUserId);
-        invalidIds += chunk.length - validIds.length;
+    if (ids.length === 0) {
+        return { names, answeredIds, failed };
+    }
+    const accessToken = await getAppAccessToken(provider);
+    for (let start = 0; start < ids.length; start += TWITCH_IDS_PER_REQUEST) {
+        const chunk = ids.slice(start, start + TWITCH_IDS_PER_REQUEST);
         try {
-            const names = validIds.length === 0 ? new Map() : await fetchTwitchNames(provider, accessToken, validIds);
-            for (const login of chunk) {
-                const name = names.get(login.providerUserId);
-                if (name !== undefined && name !== login.displayName) {
-                    changed.set(login.providerUserId, name);
+            const users = await fetchTwitchUsers(provider, accessToken, twitchUsersUrl(chunk));
+            for (const user of users) {
+                const name = displayNameFromUser('twitch', user);
+                if (typeof user?.id === 'string' && name !== '') {
+                    names.set(user.id, name);
                 }
-                // Twitch answered, so a login that it did not return is checked too.
-                checkedIds.push(login.providerUserId);
+            }
+            for (const id of chunk) {
+                answeredIds.add(id);
             }
         } catch (error) {
             failed++;
-            logFailure('twitch', error);
+            logFailure('Name refresh failed', error, { provider: 'twitch' });
         }
     }
-    logInvalidIds('twitch', invalidIds);
-    await saveRefreshResults(env.DB, 'twitch', { checkedIds, names: changed }, now);
-    return { checked: checkedIds.length, renamed: changed.size, failed };
+    return { names, answeredIds, failed };
 }
 
-async function getAppAccessToken(provider) {
-    const client = { client_id: provider.clientId };
-    const response = await oauth.clientCredentialsGrantRequest(
-        provider.as,
-        client,
-        oauth.ClientSecretPost(provider.clientSecret),
-        {},
-        { ...tokenRequestOptions(provider), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }
-    );
-    const tokens = await oauth.processClientCredentialsResponse(provider.as, client, response);
-    return tokens.access_token;
-}
-
-// Returns a Map of Twitch user ID -> cleaned display name, for the users that Twitch returned.
-// Throws if the answer is not usable.
-async function fetchTwitchNames(provider, accessToken, ids) {
-    const response = await fetch(twitchUsersUrl(ids), {
-        headers: provider.profileHeaders(accessToken, provider.clientId),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-        throw new Error(`Twitch users request failed with status ${response.status}.`);
-    }
-    const json = await response.json();
-    if (!Array.isArray(json?.data)) {
-        throw new Error('Twitch users answer has no data list.');
-    }
-
-    const names = new Map();
-    for (const user of json.data) {
-        const name = displayNameFromUser('twitch', user);
-        if (typeof user?.id === 'string' && name !== '') {
-            names.set(user.id, name);
-        }
-    }
-    return names;
-}
-
+// Returns { checked, renamed, failed, stopped }, or { skipped: true }.
 async function refreshDiscord(env, now) {
     const botToken = env.DISCORD_BOT_TOKEN;
     if (!botToken) {
@@ -178,7 +244,7 @@ async function refreshDiscord(env, now) {
         } catch (error) {
             // No answer from Discord. The login is tried again in the next run.
             failed++;
-            logFailure('discord', error);
+            logFailure('Name refresh failed', error, { provider: 'discord' });
             continue;
         }
         switch (result.kind) {

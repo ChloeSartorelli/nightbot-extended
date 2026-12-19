@@ -4,6 +4,7 @@ import { flashNow, setFlash } from '../../../src/portal/flash.js';
 import { Form, breadcrumbs, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, flashOutOfBand, roleLabel, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
 import { flashHtml, get, htmxConfigFrom, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
+import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN } from '../../../src/limits.js';
 
 const BANNER = 'OWNER_IDS is no longer needed. Delete the OWNER_IDS secret.';
 
@@ -147,7 +148,11 @@ test('the 500 page falls back to plain text when the layout cannot render', asyn
     const response = await app.fetch(new Request('https://admin.example.com/'), undefined);
     expect(response.status).toBe(500);
     expect(await response.text()).toBe('Something went wrong.');
-    expect(consoleError).toHaveBeenCalled();
+    // The log holds the error name and message only, never the error object or its stack.
+    expect(consoleError).toHaveBeenCalledTimes(1);
+    const [message, context] = consoleError.mock.calls[0];
+    expect(message).toBe('Error page failed');
+    expect(context).toEqual({ name: 'TypeError', message: expect.any(String) });
 });
 
 describe('field error helpers', () => {
@@ -281,4 +286,93 @@ describe('flashOutOfBand()', () => {
     test('cuts a long text, like setFlash()', () => {
         expect(String(flashOutOfBand('success', 'a'.repeat(500)))).toContain(`>${'a'.repeat(200)}<`);
     });
+});
+
+// Adds communities t<from> up to t<to - 1>, each with a Twitch channel. Uses batches, because there can be over a hundred.
+async function addChannelCommunities(env, from, to) {
+    const statements = [];
+    for (let index = from; index < to; index++) {
+        statements.push(
+            env.DB
+                .prepare('INSERT INTO communities (id, name, secret_hash, twitch_channel_id, twitch_channel_name) VALUES (?, ?, ?, ?, ?)')
+                .bind(`t${index}`, `Name t${index}`, `hash-${index}`, String(1000 + index), `Chan${index}`)
+        );
+    }
+    await env.DB.batch(statements);
+}
+
+describe.each([
+    {
+        name: 'the Twitch channels banner',
+        text: (count, ending) => `${count} communities have a Twitch channel. Each hourly name refresh checks up to 100 channels. ${ending}`,
+        near: 'Once more than 100 communities set a channel, the refresh will skip some channel names.',
+        reached: 'The refresh skips some channel names.',
+        warningAt: CHANNELS_WARNING_AT,
+        limit: MAX_CHANNELS_PER_RUN,
+        add: addChannelCommunities,
+        community: 't0',
+    },
+])('$name', ({ text, near, reached, warningAt, limit, add, community }) => {
+    const banner = (count, ending) => `<p class="banner">${text(count, ending)}</p>`;
+    const anyBanner = text(0, '').slice(1, 40);
+
+    test('owners see the near text on every page at the threshold, and nothing below it', async () => {
+        const env = makePortalEnv();
+        const owner = await signIn(env, { owner: true });
+        await add(env, 0, warningAt - 1);
+        expect((await get(env, '/', { cookie: owner.cookie })).body).not.toContain(anyBanner);
+
+        await add(env, warningAt - 1, warningAt);
+        for (const path of ['/', '/account', '/communities', '/nowhere']) {
+            expect((await get(env, path, { cookie: owner.cookie })).body, path).toContain(banner(warningAt, near));
+        }
+    });
+
+    test('exactly at the limit, the near text shows because nothing is left out yet', async () => {
+        const env = makePortalEnv();
+        const owner = await signIn(env, { owner: true });
+        await add(env, 0, limit);
+        const body = (await get(env, '/', { cookie: owner.cookie })).body;
+        expect(body).toContain(banner(limit, near));
+        expect(body).not.toContain(banner(limit, reached));
+    });
+
+    test('above the limit, the reached text shows', async () => {
+        const env = makePortalEnv();
+        const owner = await signIn(env, { owner: true });
+        await add(env, 0, limit + 1);
+        const body = (await get(env, '/', { cookie: owner.cookie })).body;
+        expect(body).toContain(banner(limit + 1, reached));
+        expect(body).not.toContain(banner(limit + 1, near));
+    });
+
+    test('people who are not owners, and signed-out visitors, never see it', async () => {
+        const env = makePortalEnv();
+        await add(env, 0, warningAt);
+        const admin = await signIn(env, { roles: { [community]: 'admin' } });
+        expect((await get(env, `/c/${community}`, { cookie: admin.cookie })).body).not.toContain(anyBanner);
+        expect((await get(env, '/')).body).not.toContain(anyBanner);
+    });
+});
+
+test('the literal limit in the banner tests matches the constant', () => {
+    expect(MAX_CHANNELS_PER_RUN).toBe(100);
+});
+
+test('a failed capacity count hides the banner, still renders the page, and logs the failure', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const env = makePortalEnv();
+    const owner = await signIn(env, { owner: true });
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (sql) => {
+        if (sql.includes('twitch_channel_id IS NOT NULL')) {
+            throw new Error('no such column');
+        }
+        return prepare(sql);
+    };
+    const { response, body } = await get(env, '/', { cookie: owner.cookie });
+    expect(response.status).toBe(200);
+    expect(body).not.toContain('communities have a Twitch');
+    expect(errors.mock.calls.some(([message]) => message === 'Capacity count failed')).toBe(true);
+    vi.restoreAllMocks();
 });

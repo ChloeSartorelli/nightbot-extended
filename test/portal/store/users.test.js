@@ -301,6 +301,24 @@ describe('saveRefreshResults', () => {
         ]);
     });
 
+    test('runs the extra statements in the same batch', async () => {
+        const db = env.DB;
+        await makeUser(db, 'twitch', '1', 'Old');
+        let batches = 0;
+        const countingDb = { prepare: (sql) => db.prepare(sql), batch: (statements) => { batches++; return db.batch(statements); } };
+        const extra = db.prepare("UPDATE logins SET display_name = 'Extra' WHERE provider = 'discord'");
+        await saveRefreshResults(countingDb, 'twitch', { checkedIds: ['1'], names: new Map(), extraStatements: [extra] }, NOW);
+        expect(batches).toBe(1);
+    });
+
+    test('runs only the extra statements when nothing else is saved', async () => {
+        const db = env.DB;
+        await makeUser(db, 'discord', '5', 'Old');
+        const extra = db.prepare("UPDATE logins SET display_name = 'Extra' WHERE provider = 'discord'");
+        await saveRefreshResults(db, 'twitch', { checkedIds: [], names: new Map(), extraStatements: [extra] }, NOW);
+        expect((await db.prepare("SELECT display_name FROM logins WHERE provider = 'discord'").first()).display_name).toBe('Extra');
+    });
+
     test('marks hundreds of logins in one batch', async () => {
         const db = env.DB;
         const ids = Array.from({ length: 250 }, (_, index) => String(1000 + index));
