@@ -30,7 +30,7 @@
   },
 
   // Two hourly runs. Minute 17 refreshes login display names. Minute 47 cleans up clips and checks the Twitch tokens.
-  // Each run is described in "How it works" in the README. src/index.js must use the same strings.
+  // Each run is described in "How it works" in the README. src/cron.js must use the same strings.
   "triggers": {
     "crons": ["17 * * * *", "47 * * * *"]
   },

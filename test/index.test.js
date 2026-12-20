@@ -1,6 +1,7 @@
 import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, expect, test, vi } from 'vitest';
-import worker, { CLIP_MAINTENANCE_CRON, NAME_REFRESH_CRON } from '../src/index.js';
+import worker, * as entry from '../src/index.js';
+import { CLIP_MAINTENANCE_CRON, NAME_REFRESH_CRON } from '../src/cron.js';
 // Vite reads the file, because the workerd file system has no repo files.
 import wranglerConfig from '../wrangler.jsonc?raw';
 import { makePortalEnv } from './helpers/portal.js';
@@ -14,6 +15,10 @@ async function makeEnv(overrides) {
     await createCommunity(env.DB, 'main', SECRET);
     return env;
 }
+
+test('the entry file has only a default export', () => {
+    expect(Object.keys(entry)).toEqual(['default']);
+});
 
 test('requests to ADMIN_HOST go to the portal', async () => {
     const response = await worker.fetch(new Request('https://admin.example.com/'), await makeEnv());

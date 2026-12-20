@@ -3,10 +3,10 @@ import { handlePortalRequest } from './portal/index.js';
 import { actions } from './features/index.js';
 import { refreshNames } from './refresh-names.js';
 import { runClipMaintenance } from './features/clip/maintenance.js';
+import { CLIP_MAINTENANCE_CRON, NAME_REFRESH_CRON } from './cron.js';
 
-// The cron schedules. They must match `triggers.crons` in wrangler.jsonc.
-export const NAME_REFRESH_CRON = '17 * * * *';
-export const CLIP_MAINTENANCE_CRON = '47 * * * *';
+// Put constants in other files. The Workers runtime does not start when this file exports a value that is not a handler.
+// The test keeps this file to one default export.
 
 const bot = createBot(actions);
 
