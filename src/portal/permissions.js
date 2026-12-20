@@ -35,6 +35,9 @@ const RULES = {
     // Set the Twitch channel of a community.
     setTwitchChannel: (access) => access.isOwner,
 
+    // Show the button that makes a TOKEN_ENCRYPTION_KEY.
+    makeEncryptionKey: (access) => access.isOwner,
+
     // See a community's people and pending invites. { communityId }
     viewPeople: (access, { communityId }) => access.isOwner || access.roles.get(communityId) === 'admin',
 

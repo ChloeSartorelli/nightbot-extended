@@ -180,6 +180,34 @@ describe('the page', () => {
         expect(body).not.toContain('/clip/connect');
     });
 
+    describe('the key maker', () => {
+        const SETUP = 'A system owner must finish the setup first, including TOKEN_ENCRYPTION_KEY (setup step g).';
+
+        test('a system owner without the key sees the key maker', async () => {
+            const { env, owner } = await setup({ connect: false, env: { TOKEN_ENCRYPTION_KEY: undefined } });
+            const { body } = await get(env, BASE, { cookie: owner.cookie });
+            expect(body).toContain(SETUP);
+            expect(body).toMatch(/<button[^>]*data-make-key[^>]*hidden/);
+            expect(body).toMatch(/<div[^>]*data-key-result[^>]*hidden/);
+            expect(body).toContain('openssl rand -base64 32');
+        });
+
+        test('an admin who is not a system owner does not see the key maker', async () => {
+            const { env, admin } = await setup({ connect: false, env: { TOKEN_ENCRYPTION_KEY: undefined } });
+            const { body } = await get(env, BASE, { cookie: admin.cookie });
+            expect(body).toContain(SETUP);
+            expect(body).not.toContain('data-make-key');
+            expect(body).not.toContain('openssl rand');
+        });
+
+        test('a system owner does not see it when only the Twitch app is missing', async () => {
+            const { env, owner } = await setup({ connect: false, env: { TWITCH_CLIENT_SECRET: undefined } });
+            const { body } = await get(env, BASE, { cookie: owner.cookie });
+            expect(body).toContain(SETUP);
+            expect(body).not.toContain('data-make-key');
+        });
+    });
+
     test('shows a warning for each problem, and none without one', async () => {
         const { env, editor } = await setup();
         expect((await get(env, BASE, { cookie: editor.cookie })).body).not.toContain('class="banner"');

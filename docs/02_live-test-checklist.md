@@ -44,5 +44,6 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
 
 19. Check "Connect and add as my login" on the Clips page. Check the warning text, and that Twitch shows its approval page. Then check that the Twitch account shows on your Account page, and that Edit works on a clip.
 20. Open a link to `/c/<community>/clip/connect` from a page on another site (for example, paste it into a page you control). Check that it is refused with an error on the Clips page, and that no account is connected. A request without the `Sec-Fetch-Site` header (an older browser) is refused the same way.
+21. If `TOKEN_ENCRYPTION_KEY` is not set yet, open a Clips page as a system owner with Clips on. Check that "Make a key" makes a key, and that "Copy key" copies it. Use that key as the secret.
 
 If the user or `userLevel` check in step 7 fails, the Worker cannot tell moderators apart through aliases. Then create each moderator command without an alias: put the full `$(urlfetch ...)` URL directly in it, and rely on Nightbot's Moderator userlevel. Create those commands in the dashboard only.

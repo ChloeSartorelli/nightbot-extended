@@ -40,6 +40,9 @@ button.danger { border-color: #b3261e; background: #b3261e; }
 .notice { padding: 0.75rem 1rem; border: 1px solid #b8d4b8; border-radius: 4px; background: #eaf6ea; }
 pre { padding: 0.75rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; background: #fff; border: 1px solid #d8d8dc; border-radius: 4px; }
 .muted { color: #666; }
+/* Keep elements with the hidden attribute hidden, also when a rule such as the button rule sets display. */
+[hidden] { display: none !important; }
+.key-maker input { width: 100%; max-width: 28rem; font-family: monospace; }
 form.stacked.wide { max-width: 40rem; }
 form.search { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: var(--space-3); }
 form.search input { flex: 1 1 12rem; }

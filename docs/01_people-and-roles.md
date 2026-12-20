@@ -33,6 +33,8 @@ The portal shows one chip for each distinct name a person has. The mark on a chi
 - Edit on a clip works only for a portal user who has the connected Twitch account as a login. For everyone else, Edit is greyed out.
 - The Clips page opens read-only while the Clips feature is off. The clip list has no Edit buttons then. Admins and system owners can still Remove the account.
 
+While `TOKEN_ENCRYPTION_KEY` is not set, the Clips page of a community with Clips on shows a "Make a key" button to system owners. The browser makes the key. The portal does not send or keep it. For how to set it, see [setup step g](00_setup.md#g-set-the-secrets).
+
 With no account connected, the Clips page has two buttons:
 
 - "Connect with Twitch" connects the account.

@@ -43,7 +43,7 @@ export function toBase64Url(bytes) {
 // `context` is authenticated but not stored, so a ciphertext fails to decrypt in another context.
 // Stored format: v1.<iv>.<ciphertext>, both as unpadded base64url.
 const ENCRYPTION_VERSION = 'v1';
-const ENCRYPTION_KEY_BYTES = 32;
+const ENCRYPTION_KEY_BYTES = 32; // src/client/make-key.js makes keys of this size.
 const IV_BYTES = 12;
 
 async function importEncryptionKey(keyBase64) {

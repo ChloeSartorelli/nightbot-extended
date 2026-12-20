@@ -256,6 +256,28 @@ function connectControls(base) {
     );
 }
 
+// Lets a system owner make a TOKEN_ENCRYPTION_KEY in the browser (see src/client/make-key.js).
+// The button and the key field start hidden, so without JavaScript only the text shows.
+function keyMaker() {
+    return (
+        <div class="key-maker" data-key-maker>
+            <p>
+                Make a key with <code>openssl rand -base64 32</code> or with the button. Then set it as the Worker secret TOKEN_ENCRYPTION_KEY.
+                The portal does not keep the key, so keep a copy somewhere safe, apart from your database backups.
+            </p>
+            <button type="button" class="secondary" data-make-key hidden>Make a key</button>
+            <div data-key-result hidden>
+                <label>
+                    New key
+                    <input type="text" readonly data-key-input autocomplete="off" spellcheck="false" />
+                </label>
+                <button type="button" class="secondary" data-copy-key>Copy key</button>
+            </div>
+            <p class="visually-hidden" role="status" aria-live="polite" data-key-status></p>
+        </div>
+    );
+}
+
 function accountControls(c, community, account, { isOn }) {
     if (account) {
         return (
@@ -268,7 +290,12 @@ function accountControls(c, community, account, { isOn }) {
         return null;
     }
     if (!getClipProvider(c.env)) {
-        return <p>{SETUP_MESSAGE}</p>;
+        return (
+            <>
+                <p>{SETUP_MESSAGE}</p>
+                {!c.env.TOKEN_ENCRYPTION_KEY && can(c.get('access'), 'makeEncryptionKey') ? keyMaker() : null}
+            </>
+        );
     }
     return connectControls(clipUrl(community.id));
 }
