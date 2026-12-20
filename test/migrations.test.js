@@ -281,10 +281,80 @@ test('clip_settings: viewer_titles must be 0 or 1 and defaults to 1', async () =
     expect(await db.prepare("SELECT viewer_titles FROM clip_settings WHERE community_id = 'a'").first('viewer_titles')).toBe(1);
 });
 
-test('clip_settings: token_problem must be token or forbidden', async () => {
+test('clip_settings: forbidden must be 0 or 1 and defaults to 0', async () => {
     const db = env.DB;
     await insertCommunity(db, 'a', 'hash1');
-    await expect(db.prepare("INSERT INTO clip_settings (community_id, token_problem) VALUES ('a', 'other')").run()).rejects.toThrow(/CHECK constraint failed/);
+    await expect(db.prepare("INSERT INTO clip_settings (community_id, forbidden) VALUES ('a', 2)").run()).rejects.toThrow(/CHECK constraint failed/);
+    await db.prepare("INSERT INTO clip_settings (community_id) VALUES ('a')").run();
+    expect(await db.prepare("SELECT forbidden FROM clip_settings WHERE community_id = 'a'").first('forbidden')).toBe(0);
+});
+
+test('clip_account: it holds one row at most, and every account column is required', async () => {
+    const db = env.DB;
+    const insert = (id) => db
+        .prepare("INSERT INTO clip_account (id, twitch_user_id, twitch_display_name, token_ciphertext) VALUES (?, '1', 'N', 'x')")
+        .bind(id)
+        .run();
+    await expect(insert(2)).rejects.toThrow(/CHECK constraint failed/);
+    await insert(1);
+    await expect(insert(1)).rejects.toThrow(/UNIQUE constraint failed: clip_account\.id/);
+    for (const column of ['twitch_user_id', 'twitch_display_name', 'token_ciphertext']) {
+        await expect(db.prepare(`UPDATE clip_account SET ${column} = NULL`).run(), column).rejects.toThrow(/NOT NULL constraint failed/);
+    }
+});
+
+test('clip_account: token_broken must be 0 or 1 and defaults to 0', async () => {
+    const db = env.DB;
+    await db.prepare("INSERT INTO clip_account (id, twitch_user_id, twitch_display_name, token_ciphertext) VALUES (1, '1', 'N', 'x')").run();
+    expect(await db.prepare('SELECT token_broken FROM clip_account').first('token_broken')).toBe(0);
+    await expect(db.prepare('UPDATE clip_account SET token_broken = 2').run()).rejects.toThrow(/CHECK constraint failed/);
+});
+
+test('clip_connect_links: the token hash is unique, the user is required, and deleting the user deletes the link', async () => {
+    const db = env.DB;
+    const { id } = await db.prepare('INSERT INTO users (is_owner) VALUES (1) RETURNING id').first();
+    const insert = (hash, userId) => db
+        .prepare("INSERT INTO clip_connect_links (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+5 minutes'))")
+        .bind(hash, userId)
+        .run();
+    await insert('hash', id);
+    await expect(insert('hash', id)).rejects.toThrow(/UNIQUE constraint failed: clip_connect_links\.token_hash/);
+    await expect(insert('other', 999999)).rejects.toThrow(/FOREIGN KEY constraint failed/);
+    await expect(db.prepare("INSERT INTO clip_connect_links (token_hash, user_id) VALUES ('x', ?)").bind(id).run()).rejects.toThrow(/NOT NULL constraint failed/);
+    await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clip_connect_links').first('n')).toBe(0);
+});
+
+const migrationQueries = (prefix) => env.TEST_MIGRATIONS.find((item) => item.name.startsWith(prefix)).queries;
+
+// Goes back to the clip tables as migration 0004 made them.
+async function restoreClipTablesOf0004(db) {
+    await db.prepare('DROP TABLE clip_account').run();
+    await db.prepare('DROP TABLE clip_connect_links').run();
+    await db.prepare('DROP TABLE clip_settings').run();
+    await db.prepare(migrationQueries('0004').find((query) => query.includes('CREATE TABLE clip_settings'))).run();
+}
+
+test('migration 0005 keeps the clip length and title setting, adds forbidden, and deletes the saved clips', async () => {
+    const db = env.DB;
+    await restoreClipTablesOf0004(db);
+
+    await insertCommunity(db, 'a', 'hash1');
+    await insertCommunity(db, 'b', 'hash2');
+    await db.prepare("INSERT INTO clip_settings (community_id, duration, viewer_titles) VALUES ('a', 12, 0), ('b', 45, 1)").run();
+    await db.prepare("INSERT INTO clips (community_id, clip_id) VALUES ('a', 'x'), ('b', 'y')").run();
+
+    for (const query of migrationQueries('0005')) {
+        await db.prepare(query).run();
+    }
+
+    const { results } = await db.prepare('SELECT community_id, duration, viewer_titles, forbidden FROM clip_settings ORDER BY community_id').all();
+    expect(results).toEqual([
+        { community_id: 'a', duration: 12, viewer_titles: 0, forbidden: 0 },
+        { community_id: 'b', duration: 45, viewer_titles: 1, forbidden: 0 },
+    ]);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clip_account').first('n')).toBe(0);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clips').first('n')).toBe(0);
 });
 
 test('clips: a duplicate (community, clip) is rejected, and deleting the community deletes its clips and settings', async () => {
@@ -301,4 +371,35 @@ test('clips: a duplicate (community, clip) is rejected, and deleting the communi
 
 test('clips: a clip for an unknown community is rejected', async () => {
     await expect(env.DB.prepare("INSERT INTO clips (community_id, clip_id) VALUES ('nope', 'x')").run()).rejects.toThrow(/FOREIGN KEY constraint failed/);
+});
+
+test('migration 0006 drops the old clip account columns and keeps the settings, the CHECKs, and the cascade', async () => {
+    const db = env.DB;
+    await restoreClipTablesOf0004(db);
+
+    await insertCommunity(db, 'a', 'hash1');
+    await insertCommunity(db, 'b', 'hash2');
+    await db.prepare("INSERT INTO clip_settings (community_id, duration, viewer_titles, twitch_user_id, twitch_display_name, token_ciphertext, token_problem, checked_at) VALUES ('a', 12, 0, '1', 'N', 'x', 'token', 'now')").run();
+    await db.prepare("INSERT INTO clip_settings (community_id, duration, viewer_titles) VALUES ('b', 45, 1)").run();
+
+    for (const query of [...migrationQueries('0005'), ...migrationQueries('0006')]) {
+        await db.prepare(query).run();
+    }
+
+    const { results } = await db.prepare('SELECT community_id, duration, viewer_titles, forbidden FROM clip_settings ORDER BY community_id').all();
+    expect(results).toEqual([
+        { community_id: 'a', duration: 12, viewer_titles: 0, forbidden: 0 },
+        { community_id: 'b', duration: 45, viewer_titles: 1, forbidden: 0 },
+    ]);
+    const { results: columns } = await db.prepare('PRAGMA table_info(clip_settings)').all();
+    expect(columns.map((column) => column.name)).toEqual(['community_id', 'duration', 'viewer_titles', 'forbidden']);
+    expect(await db.prepare("SELECT name FROM sqlite_master WHERE name = 'clip_settings_new'").first()).toBe(null);
+
+    await insertCommunity(db, 'c', 'hash3');
+    const insert = (column, value) => db.prepare(`INSERT INTO clip_settings (community_id, ${column}) VALUES ('c', ?)`).bind(value).run();
+    await expect(insert('duration', 4)).rejects.toThrow(/CHECK constraint failed/);
+    await expect(insert('viewer_titles', 2)).rejects.toThrow(/CHECK constraint failed/);
+    await expect(insert('forbidden', 2)).rejects.toThrow(/CHECK constraint failed/);
+    await db.prepare("DELETE FROM communities WHERE id = 'a'").run();
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM clip_settings').first('n')).toBe(1);
 });

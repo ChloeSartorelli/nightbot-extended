@@ -3,7 +3,15 @@
 import { logFailure } from '../../log.js';
 import { getTwitchChannel } from '../../portal/store/communities.js';
 import { normaliseText } from '../../shared/normalise-text.js';
-import { getClipAccessToken, getClipProvider, getClipSettings, recordClip, setClipProblem } from './store.js';
+import {
+    clearClipForbidden,
+    getClipAccessToken,
+    getClipProvider,
+    getClipSettings,
+    recordClip,
+    setClipForbidden,
+    setClipTokenBroken,
+} from './store.js';
 import { createClip } from './twitch.js';
 
 const MAX_TEXT_LENGTH = 100;
@@ -11,9 +19,9 @@ const MAX_TEXT_LENGTH = 100;
 const REPLIES = {
     noChannel: 'This community has no Twitch channel yet. Ask a system owner to set it in Nightbot Extended.',
     setup: 'Clips are not set up yet. Ask a system owner to finish the setup in Nightbot Extended.',
-    noAccount: 'No Twitch account is connected for clips. Ask an admin to connect one in Nightbot Extended.',
-    reconnect: 'The Twitch account for clips needs to be connected again in Nightbot Extended.',
-    forbidden: 'The connected Twitch account cannot make clips of this channel.',
+    noAccount: 'No Twitch account is connected for clips. Ask a system owner to connect one in Nightbot Extended.',
+    reconnect: 'The Twitch account for clips needs to be connected again. Ask a system owner to do this in Nightbot Extended.',
+    forbidden: 'The Twitch account for clips cannot make clips of this channel.',
     notLive: 'The channel is not live, so there is nothing to clip.',
     badTitle: 'Twitch did not accept that clip name. Try another one.',
     badRequest: 'Twitch could not make that clip.',
@@ -27,29 +35,29 @@ function cleanText(value) {
 }
 
 // Makes the clip. On 401, refreshes the token once and tries once more.
-// Returns the createClip() result with `ciphertext` (the stored tokens that were used), or
+// Returns the createClip() result with `twitchUserId` (the account that made the clip), or
 // { unavailable } (a key of REPLIES). An account that must connect again is already marked.
-async function makeClip(env, provider, communityId, request) {
-    const token = await getClipAccessToken(env, communityId);
+async function makeClip(env, provider, request) {
+    const token = await getClipAccessToken(env);
     if (token.unavailable) {
         return token;
     }
     const first = await createClip(provider, token.accessToken, request);
     if (first.status !== 401) {
-        return { ...first, ciphertext: token.ciphertext };
+        return { ...first, twitchUserId: token.twitchUserId };
     }
 
-    const retryToken = await getClipAccessToken(env, communityId, { forceRefresh: true });
+    const retryToken = await getClipAccessToken(env, { forceRefresh: true });
     if (retryToken.unavailable) {
         return retryToken;
     }
     const second = await createClip(provider, retryToken.accessToken, request);
     if (second.status === 401) {
         // Twitch refused a token that was just refreshed.
-        await setClipProblem(env.DB, communityId, 'token', retryToken.ciphertext);
+        await setClipTokenBroken(env.DB, retryToken.ciphertext);
         return { unavailable: 'reconnect' };
     }
-    return { ...second, ciphertext: retryToken.ciphertext };
+    return { ...second, twitchUserId: retryToken.twitchUserId };
 }
 
 // Saves the new clip. A failure here is logged and does not stop the reply, because Twitch has made the clip.
@@ -61,22 +69,22 @@ async function saveCreatedClip(db, communityId, result, { title, user }) {
             editUrl: result.editUrl,
             title,
             requestedBy: cleanText(user?.displayName),
-            ciphertext: result.ciphertext,
+            twitchUserId: result.twitchUserId,
         });
     } catch (error) {
         logFailure('Clip record failed', error);
     }
     try {
-        await setClipProblem(db, communityId, null, result.ciphertext);
+        await clearClipForbidden(db, communityId);
     } catch (error) {
         logFailure('Clip problem clear failed', error);
     }
 }
 
-// Marks the account as unable to make clips of this channel. A failure is logged and does not stop the reply.
-async function markForbidden(db, communityId, ciphertext) {
+// Marks the community as refused by Twitch. A failure is logged and does not stop the reply.
+async function markForbidden(db, communityId, twitchUserId) {
     try {
-        await setClipProblem(db, communityId, 'forbidden', ciphertext);
+        await setClipForbidden(db, communityId, twitchUserId);
     } catch (error) {
         logFailure('Clip problem save failed', error);
     }
@@ -104,7 +112,7 @@ const clip = {
 
         const { duration, viewerTitles } = await getClipSettings(db, community.id);
         const title = viewerTitles ? cleanText(params.get('name')) : null;
-        const result = await makeClip(env, provider, community.id, { broadcasterId: channel.id, title, duration });
+        const result = await makeClip(env, provider, { broadcasterId: channel.id, title, duration });
 
         if (result.unavailable) {
             return REPLIES[result.unavailable];
@@ -114,7 +122,7 @@ const clip = {
                 await saveCreatedClip(db, community.id, result, { title, user });
                 return `https://clips.twitch.tv/${result.id}`;
             case 403:
-                await markForbidden(db, community.id, result.ciphertext);
+                await markForbidden(db, community.id, result.twitchUserId);
                 return REPLIES.forbidden;
             case 404:
                 return REPLIES.notLive;

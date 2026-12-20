@@ -2,28 +2,37 @@ import { describe, expect, test, vi } from 'vitest';
 import { env as workerEnv } from 'cloudflare:workers';
 import { network } from '../../network.js';
 import { createCommunity } from '../../helpers/communities.js';
-import { clearClipAccount } from '../../helpers/clip.js';
+import { clearClipAccount, clipAccountRow, clipSettingsRow, connectLinkRows, expireConnectLinks, insertClipAccount } from '../../helpers/clip.js';
+import { makeUser } from '../../helpers/users.js';
+import { sha256Hex } from '../../../src/crypto.js';
 import { makePortalEnv } from '../../helpers/portal.js';
 import { http, HttpResponse } from 'msw';
 import { TOKEN_URLS, twitchRevokeHandler, twitchTokenHandler } from '../../helpers/provider-api.js';
 import {
+    CONNECT_LINK_LIFETIME_MINUTES,
+    CONNECT_LINK_OPEN_MINUTES,
     DEFAULT_DURATION,
+    bindClipConnectLink,
+    claimClipConnectLink,
     channelChangeStatements,
+    clearClipForbidden,
+    createClipConnectLink,
     deleteOldClips,
     decryptTokens,
     encryptTokens,
     getClipAccessToken,
+    getClipAccount,
+    getClipAccountToCheck,
     getClipProvider,
     getClipSettings,
-    listClipAccountsToCheck,
     listRecentClips,
     recordClip,
     removeClipAccount,
-    revokeClipTokens,
     saveClipAccount,
-    saveClipChecks,
+    saveClipCheck,
     saveClipSettings,
-    setClipProblem,
+    setClipForbidden,
+    setClipTokenBroken,
 } from '../../../src/features/clip/store.js';
 import { clearTwitchChannel, setTwitchChannel } from '../../../src/portal/store/communities.js';
 
@@ -42,21 +51,15 @@ function account(overrides = {}) {
 }
 
 function row(communityId) {
-    return workerEnv.DB.prepare('SELECT * FROM clip_settings WHERE community_id = ?').bind(communityId).first();
+    return clipSettingsRow(workerEnv.DB, communityId);
 }
 
-// Saves an account with this stored text in place of the encrypted tokens.
-function insertAccount(db, communityId, ciphertext) {
-    return db
-        .prepare("INSERT INTO clip_settings (community_id, twitch_user_id, twitch_display_name, token_ciphertext, checked_at) VALUES (?, '1', 'N', ?, datetime('now'))")
-        .bind(communityId, ciphertext)
-        .run();
+// The ciphertext of the account, for the guards of the store functions.
+async function ciphertextOf() {
+    return (await clipAccountRow(workerEnv.DB)).token_ciphertext;
 }
 
-// The ciphertext of the account, for the guard of setClipProblem().
-async function ciphertextOf(communityId) {
-    return (await row(communityId)).token_ciphertext;
-}
+const CLIP = { editUrl: null, title: null, requestedBy: null };
 
 describe('getClipProvider', () => {
     test('returns the Twitch provider when Twitch and the key are set', () => {
@@ -68,19 +71,33 @@ describe('getClipProvider', () => {
     });
 });
 
+describe('getClipAccount', () => {
+    test('is null when no account is connected', async () => {
+        expect(await getClipAccount(workerEnv.DB)).toBeNull();
+    });
+
+    test('shows the account and whether it is broken, never the tokens', async () => {
+        const env = makePortalEnv();
+        await saveClipAccount(env, account());
+        expect(await getClipAccount(env.DB)).toEqual({ twitchUserId: '99', displayName: 'Clipper', broken: false });
+        await setClipTokenBroken(env.DB, await ciphertextOf());
+        expect(await getClipAccount(env.DB)).toEqual({ twitchUserId: '99', displayName: 'Clipper', broken: true });
+    });
+});
+
 describe('getClipSettings', () => {
     test('has defaults when there is no row', async () => {
         await createCommunity(workerEnv.DB, 'main');
-        expect(await getClipSettings(workerEnv.DB, 'main')).toEqual({ duration: DEFAULT_DURATION, viewerTitles: true, account: null, problem: null });
+        expect(await getClipSettings(workerEnv.DB, 'main')).toEqual({ duration: DEFAULT_DURATION, viewerTitles: true, forbidden: false });
     });
 
-    test('shows the account and the problem, never the tokens', async () => {
-        const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        await setClipProblem(env.DB, 'main', 'forbidden', await ciphertextOf('main'));
-        const settings = await getClipSettings(env.DB, 'main');
-        expect(settings).toEqual({ duration: 30, viewerTitles: true, account: { twitchUserId: '99', displayName: 'Clipper' }, problem: 'forbidden' });
+    test('shows the forbidden mark of the community', async () => {
+        await createCommunity(workerEnv.DB, 'main');
+        await createCommunity(workerEnv.DB, 'other');
+        await saveClipAccount(makePortalEnv(), account());
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        expect(await getClipSettings(workerEnv.DB, 'main')).toEqual({ duration: 30, viewerTitles: true, forbidden: true });
+        expect((await getClipSettings(workerEnv.DB, 'other')).forbidden).toBe(false);
     });
 });
 
@@ -113,89 +130,237 @@ describe('saveClipSettings', () => {
         expect(await getClipSettings(workerEnv.DB, 'main')).toMatchObject({ duration: 10, viewerTitles: true });
     });
 
-    test('keeps the connected account', async () => {
+    test('keeps the forbidden mark and the connected account', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
+        await saveClipAccount(env, account());
+        await setClipForbidden(env.DB, 'main', '99');
         await saveClipSettings(env.DB, 'main', { duration: '10', viewerTitles: true });
-        expect((await getClipSettings(env.DB, 'main')).account.displayName).toBe('Clipper');
+        expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(true);
+        expect((await getClipAccount(env.DB)).displayName).toBe('Clipper');
     });
 });
 
 describe('saveClipAccount', () => {
-    test('stores the tokens encrypted, and keeps the duration of the row', async () => {
+    test('stores the tokens encrypted', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipSettings(env.DB, 'main', { duration: '12', viewerTitles: true });
-        expect(await saveClipAccount(env, 'main', account({ twitchUserId: '100' }))).toBe(true);
-        const stored = await row('main');
+        expect(await saveClipAccount(env, account({ twitchUserId: '100' }))).toBe(true);
+        const stored = await clipAccountRow(env.DB);
+        expect(stored.id).toBe(1);
         expect(stored.token_ciphertext).toMatch(/^v1\./);
         expect(stored.token_ciphertext).not.toContain('the-access-token');
-        expect(stored.token_problem).toBeNull();
-        expect(stored.duration).toBe(12);
+        expect(stored.token_broken).toBe(0);
         expect(stored.twitch_user_id).toBe('100');
-        expect(stored.checked_at).not.toBeNull();
     });
 
     test('saves a new account after the old one was removed', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
+        await saveClipAccount(env, account());
         network.use(twitchRevokeHandler());
-        await removeClipAccount(env, 'main');
-        expect(await saveClipAccount(env, 'main', account({ twitchUserId: '100', displayName: 'Other' }))).toBe(true);
-        expect((await row('main')).twitch_user_id).toBe('100');
+        await removeClipAccount(env);
+        expect(await saveClipAccount(env, account({ twitchUserId: '100', displayName: 'Other' }))).toBe(true);
+        expect((await clipAccountRow(env.DB)).twitch_user_id).toBe('100');
     });
 
-    test('returns false and changes nothing when an account is connected already', async () => {
+    test('returns false, changes nothing, and keeps forbidden marks when an account is connected already', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const before = await row('main');
-        expect(await saveClipAccount(env, 'main', account({ twitchUserId: '100', displayName: 'Other' }))).toBe(false);
-        expect(await row('main')).toEqual(before);
+        await saveClipAccount(env, account());
+        await setClipForbidden(env.DB, 'main', '99');
+        const before = await clipAccountRow(env.DB);
+        expect(await saveClipAccount(env, account({ twitchUserId: '100', displayName: 'Other' }))).toBe(false);
+        expect(await clipAccountRow(env.DB)).toEqual(before);
+        expect((await row('main')).forbidden).toBe(1);
     });
 
     test('throws without the encryption key', async () => {
         const env = makePortalEnv({ TOKEN_ENCRYPTION_KEY: undefined });
-        await createCommunity(env.DB, 'main');
-        await expect(saveClipAccount(env, 'main', account())).rejects.toThrow();
+        await expect(saveClipAccount(env, account())).rejects.toThrow();
+    });
+
+    test('deletes the connect links', async () => {
+        const env = makePortalEnv();
+        const user = await makeUser(env.DB, 'twitch', '500', 'Olly', { owner: true });
+        await createClipConnectLink(env.DB, user.id);
+        expect(await saveClipAccount(env, account())).toBe(true);
+        expect(await connectLinkRows(env.DB)).toEqual([]);
+    });
+
+    test('deletes the connect links when an account is connected already, and returns false', async () => {
+        const env = makePortalEnv();
+        const user = await makeUser(env.DB, 'twitch', '500', 'Olly', { owner: true });
+        await saveClipAccount(env, account());
+        await createClipConnectLink(env.DB, user.id);
+        expect(await saveClipAccount(env, account({ twitchUserId: '100' }))).toBe(false);
+        expect(await connectLinkRows(env.DB)).toEqual([]);
     });
 });
 
-describe('setClipProblem', () => {
-    test('sets and clears the problem of the account that has this ciphertext', async () => {
+describe('connect links', () => {
+    async function owner(env, providerUserId = '500') {
+        return makeUser(env.DB, 'twitch', providerUserId, 'Olly', { owner: true });
+    }
+
+    test('createClipConnectLink returns a token, and stores only its hash, for the user, with a 5 minute expiry', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const ciphertext = await ciphertextOf('main');
-        await setClipProblem(env.DB, 'main', 'forbidden', ciphertext);
-        expect((await row('main')).token_problem).toBe('forbidden');
-        await setClipProblem(env.DB, 'main', null, ciphertext);
-        expect((await row('main')).token_problem).toBeNull();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        const rows = await connectLinkRows(env.DB);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].token_hash).toBe(await sha256Hex(token));
+        expect(JSON.stringify(rows)).not.toContain(token);
+        expect(rows[0].user_id).toBe(user.id);
+        expect(CONNECT_LINK_LIFETIME_MINUTES).toBe(5);
+        const minutes = await env.DB
+            .prepare("SELECT (julianday(expires_at) - julianday('now')) * 24 * 60 AS minutes FROM clip_connect_links")
+            .first('minutes');
+        expect(minutes).toBeGreaterThan(4.9);
+        expect(minutes).toBeLessThanOrEqual(5);
     });
 
-    test('does not change an account that was replaced after the caller read its tokens', async () => {
+    test('createClipConnectLink replaces an older link', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const oldCiphertext = await ciphertextOf('main');
-        await clearClipAccount(env.DB, 'main');
-        await saveClipAccount(env, 'main', account({ twitchUserId: '100' }));
-        await setClipProblem(env.DB, 'main', 'token', oldCiphertext);
-        expect((await row('main')).token_problem).toBeNull();
+        const user = await owner(env);
+        const first = await createClipConnectLink(env.DB, user.id);
+        const second = await createClipConnectLink(env.DB, user.id);
+        expect(await connectLinkRows(env.DB)).toHaveLength(1);
+        expect(await bindClipConnectLink(env.DB, first, 'state-1')).toBeNull();
+        expect(await bindClipConnectLink(env.DB, second, 'state-2')).toBe(user.id);
+    });
+
+    test('bindClipConnectLink returns the user ID once, stores only the hash of the state, and extends the expiry', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        expect(await bindClipConnectLink(env.DB, token, 'the-state')).toBe(user.id);
+        const rows = await connectLinkRows(env.DB);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].state_hash).toBe(await sha256Hex('the-state'));
+        expect(JSON.stringify(rows)).not.toContain('the-state');
+        expect(CONNECT_LINK_OPEN_MINUTES).toBe(10);
+        const minutes = await env.DB
+            .prepare("SELECT (julianday(expires_at) - julianday('now')) * 24 * 60 AS minutes FROM clip_connect_links")
+            .first('minutes');
+        expect(minutes).toBeGreaterThan(9.9);
+        expect(minutes).toBeLessThanOrEqual(10);
+        expect(await bindClipConnectLink(env.DB, token, 'another-state')).toBeNull();
+        expect((await connectLinkRows(env.DB))[0].state_hash).toBe(await sha256Hex('the-state'));
+    });
+
+    test('bindClipConnectLink returns null for an unknown token, and changes nothing', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        await createClipConnectLink(env.DB, user.id);
+        expect(await bindClipConnectLink(env.DB, 'x'.repeat(43), 'the-state')).toBeNull();
+        expect((await connectLinkRows(env.DB))[0].state_hash).toBeNull();
+    });
+
+    test('bindClipConnectLink returns null for an expired link', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        await expireConnectLinks(env.DB);
+        expect(await bindClipConnectLink(env.DB, token, 'the-state')).toBeNull();
+    });
+
+    test('claimClipConnectLink returns the user ID of the bound link once, then null', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        await bindClipConnectLink(env.DB, token, 'the-state');
+        expect(await claimClipConnectLink(env.DB, 'the-state')).toBe(user.id);
+        expect(await claimClipConnectLink(env.DB, 'the-state')).toBeNull();
+        expect(await connectLinkRows(env.DB)).toEqual([]);
+    });
+
+    test('claimClipConnectLink returns null for another state, and for a link that is not bound', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        expect(await claimClipConnectLink(env.DB, 'the-state')).toBeNull();
+        await bindClipConnectLink(env.DB, token, 'the-state');
+        expect(await claimClipConnectLink(env.DB, 'other-state')).toBeNull();
+        expect(await connectLinkRows(env.DB)).toHaveLength(1);
+    });
+
+    test('claimClipConnectLink returns null once the bound link expired', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        const token = await createClipConnectLink(env.DB, user.id);
+        await bindClipConnectLink(env.DB, token, 'the-state');
+        await expireConnectLinks(env.DB);
+        expect(await claimClipConnectLink(env.DB, 'the-state')).toBeNull();
+    });
+
+    test('deleting the user deletes the link', async () => {
+        const env = makePortalEnv();
+        const user = await owner(env);
+        await createClipConnectLink(env.DB, user.id);
+        await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(user.id).run();
+        expect(await connectLinkRows(env.DB)).toEqual([]);
     });
 });
 
-describe('the clip_settings table', () => {
-    test.each([
-        ["only the user ID", "twitch_user_id = '1'"],
-        ['a ciphertext with no name', "twitch_user_id = '1', token_ciphertext = 'x', checked_at = 'now'"],
-        ['a problem with no account', "token_problem = 'token'"],
-    ])('refuses %s', async (name, set) => {
+describe('the forbidden mark', () => {
+    test('setClipForbidden creates the row of a community that has none, with the default settings', async () => {
         await createCommunity(workerEnv.DB, 'main');
-        await saveClipSettings(workerEnv.DB, 'main', { duration: '10', viewerTitles: true });
-        await expect(workerEnv.DB.prepare(`UPDATE clip_settings SET ${set} WHERE community_id = 'main'`).run()).rejects.toThrow();
+        await saveClipAccount(makePortalEnv(), account());
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        expect(await row('main')).toMatchObject({ duration: 30, viewer_titles: 1, forbidden: 1 });
+    });
+
+    test('setClipForbidden keeps the settings of a community that has a row', async () => {
+        await createCommunity(workerEnv.DB, 'main');
+        await saveClipAccount(makePortalEnv(), account());
+        await saveClipSettings(workerEnv.DB, 'main', { duration: '12', viewerTitles: false });
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        expect(await row('main')).toMatchObject({ duration: 12, viewer_titles: 0, forbidden: 1 });
+    });
+
+    test('setClipForbidden saves nothing when the account that tried is not the connected account', async () => {
+        await createCommunity(workerEnv.DB, 'main');
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        expect(await row('main')).toBeNull();
+        await saveClipAccount(makePortalEnv(), account({ twitchUserId: '100' }));
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        expect(await row('main')).toBeNull();
+    });
+
+    test('clearClipForbidden clears the mark of one community only', async () => {
+        await createCommunity(workerEnv.DB, 'main');
+        await createCommunity(workerEnv.DB, 'other');
+        await saveClipAccount(makePortalEnv(), account());
+        await setClipForbidden(workerEnv.DB, 'main', '99');
+        await setClipForbidden(workerEnv.DB, 'other', '99');
+        await clearClipForbidden(workerEnv.DB, 'main');
+        expect((await row('main')).forbidden).toBe(0);
+        expect((await row('other')).forbidden).toBe(1);
+    });
+
+    test('clearClipForbidden does nothing for a community with no row', async () => {
+        await createCommunity(workerEnv.DB, 'main');
+        await clearClipForbidden(workerEnv.DB, 'main');
+        expect(await row('main')).toBeNull();
+    });
+});
+
+describe('setClipTokenBroken', () => {
+    test('marks the account that has this ciphertext', async () => {
+        const env = makePortalEnv();
+        await saveClipAccount(env, account());
+        await setClipTokenBroken(env.DB, await ciphertextOf());
+        expect((await clipAccountRow(env.DB)).token_broken).toBe(1);
+    });
+
+    test('does not mark an account that was replaced after the caller read its tokens', async () => {
+        const env = makePortalEnv();
+        await saveClipAccount(env, account());
+        const oldCiphertext = await ciphertextOf();
+        await clearClipAccount(env.DB);
+        await saveClipAccount(env, account({ twitchUserId: '100' }));
+        await setClipTokenBroken(env.DB, oldCiphertext);
+        expect((await clipAccountRow(env.DB)).token_broken).toBe(0);
     });
 });
 
@@ -213,100 +378,73 @@ describe('the clip_settings duration', () => {
 });
 
 describe('removeClipAccount', () => {
-    test('revokes the access token, clears the account, and keeps the duration', async () => {
+    test('revokes the tokens, deletes the account, and keeps the settings', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
         await saveClipSettings(env.DB, 'main', { duration: '12', viewerTitles: true });
-        await saveClipAccount(env, 'main', account());
+        await saveClipAccount(env, account());
         const calls = [];
         network.use(twitchRevokeHandler({}, calls));
-        await removeClipAccount(env, 'main');
-        expect(new URLSearchParams(calls[0].body).get('token')).toBe('the-access-token');
-        expect(await row('main')).toMatchObject({
-            duration: 12,
-            twitch_user_id: null,
-            twitch_display_name: null,
-            token_ciphertext: null,
-            token_problem: null,
-            checked_at: null,
-        });
-        expect((await getClipSettings(env.DB, 'main')).account).toBeNull();
+        await removeClipAccount(env);
+        expect(calls.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['the-access-token', 'the-refresh-token']);
+        expect(await clipAccountRow(env.DB)).toBeNull();
+        expect(await getClipAccount(env.DB)).toBeNull();
+        expect(await row('main')).toMatchObject({ duration: 12, viewer_titles: 1 });
     });
 
-    test('deletes the saved clips of the community, and no others', async () => {
+    test('deletes the saved clips of every community, and clears every forbidden mark', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
         await createCommunity(env.DB, 'other');
-        await saveClipAccount(env, 'main', account());
-        await saveClipAccount(env, 'other', account());
-        const clip = { editUrl: null, title: null, requestedBy: null };
-        await recordClip(env.DB, 'main', { ...clip, clipId: 'mine', ciphertext: await ciphertextOf('main') });
-        await recordClip(env.DB, 'other', { ...clip, clipId: 'theirs', ciphertext: await ciphertextOf('other') });
+        await saveClipAccount(env, account());
+        await recordClip(env.DB, 'main', { ...CLIP, clipId: 'mine', twitchUserId: '99' });
+        await recordClip(env.DB, 'other', { ...CLIP, clipId: 'theirs', twitchUserId: '99' });
+        await setClipForbidden(env.DB, 'main', '99');
+        await setClipForbidden(env.DB, 'other', '99');
         network.use(twitchRevokeHandler());
-        await removeClipAccount(env, 'main');
-        const { results } = await env.DB.prepare('SELECT community_id FROM clips').all();
-        expect(results.map((r) => r.community_id)).toEqual(['other']);
+        await removeClipAccount(env);
+        expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM clips').first()).n).toBe(0);
+        expect((await row('main')).forbidden).toBe(0);
+        expect((await row('other')).forbidden).toBe(0);
     });
 
-    test('still clears the account when the revoke fails', async () => {
+    test('still deletes the account when the revoke fails', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
+        await saveClipAccount(env, account());
         vi.spyOn(console, 'error').mockImplementation(() => {});
         network.use(twitchRevokeHandler({ status: 500 }));
-        await removeClipAccount(env, 'main');
-        expect((await row('main')).token_ciphertext).toBeNull();
+        await removeClipAccount(env);
+        expect(await clipAccountRow(env.DB)).toBeNull();
     });
 
-    test('still clears the account when the ciphertext cannot be decrypted', async () => {
+    test('still deletes the account when the ciphertext cannot be decrypted', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await insertAccount(env.DB, 'main', 'garbage');
+        await insertClipAccount(env.DB, 'garbage');
         vi.spyOn(console, 'error').mockImplementation(() => {});
-        await removeClipAccount(env, 'main');
-        expect((await row('main')).token_ciphertext).toBeNull();
-    });
-
-    test('does nothing for a community with no account', async () => {
-        const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await removeClipAccount(env, 'main');
-        expect(await row('main')).toBeNull();
-    });
-});
-
-describe('revokeClipTokens', () => {
-    test('revokes the tokens and leaves the account in place', async () => {
-        const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const calls = [];
-        network.use(twitchRevokeHandler({}, calls));
-        await revokeClipTokens(env, 'main');
-        expect(calls.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['the-access-token', 'the-refresh-token']);
-        expect((await row('main')).token_ciphertext).not.toBeNull();
+        await removeClipAccount(env);
+        expect(await clipAccountRow(env.DB)).toBeNull();
     });
 
     test('an invalid access token is replaced by a refresh, and the new access token and both refresh tokens are revoked', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
+        await saveClipAccount(env, account());
         const calls = [];
         network.use(twitchRevokeHandler({ statuses: [400, 200, 200, 200] }, calls), twitchTokenHandler());
-        await revokeClipTokens(env, 'main');
+        await removeClipAccount(env);
         expect(calls.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['the-access-token', 'twitch-access-token', 'the-refresh-token', 'r']);
     });
 
-    test('does nothing without an account, a key, or a Twitch app', async () => {
+    test('does nothing at Twitch without an account, a key, or a Twitch app', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
         const calls = [];
         network.use(twitchRevokeHandler({}, calls));
-        await revokeClipTokens(env, 'main');
-        await saveClipAccount(env, 'main', account());
-        await revokeClipTokens({ ...env, TOKEN_ENCRYPTION_KEY: undefined }, 'main');
-        await revokeClipTokens({ ...env, TWITCH_CLIENT_ID: undefined }, 'main');
+        await removeClipAccount(env);
+        await saveClipAccount(env, account());
+        await removeClipAccount({ ...env, TOKEN_ENCRYPTION_KEY: undefined });
+        await saveClipAccount(env, account());
+        await removeClipAccount({ ...env, TWITCH_CLIENT_ID: undefined });
         expect(calls.length).toBe(0);
+        expect(await clipAccountRow(env.DB)).toBeNull();
     });
 });
 
@@ -315,7 +453,7 @@ describe('decryptTokens', () => {
 
     test('returns stored tokens that are usable', async () => {
         const env = makePortalEnv();
-        expect(await decryptTokens(env, 'main', await encryptTokens(env, 'main', TOKENS))).toEqual(TOKENS);
+        expect(await decryptTokens(env, await encryptTokens(env, TOKENS))).toEqual(TOKENS);
     });
 
     test.each([
@@ -326,29 +464,27 @@ describe('decryptTokens', () => {
         ['an expiry that is not a number', { expiresAt: 'soon' }],
     ])('refuses stored tokens with %s', async (name, change) => {
         const env = makePortalEnv();
-        const ciphertext = await encryptTokens(env, 'main', { ...TOKENS, ...change });
-        await expect(decryptTokens(env, 'main', ciphertext)).rejects.toThrow('The stored tokens are not usable.');
+        const ciphertext = await encryptTokens(env, { ...TOKENS, ...change });
+        await expect(decryptTokens(env, ciphertext)).rejects.toThrow('The stored tokens are not usable.');
     });
 });
 
 describe('getClipAccessToken', () => {
     async function connected(overrides) {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account(overrides));
+        await saveClipAccount(env, account(overrides));
         return env;
     }
 
-    test('returns the stored token without a request when it is not near expiry', async () => {
+    const brokenFlag = async (env) => (await clipAccountRow(env.DB)).token_broken;
+
+    test('returns the stored token and the account without a request when it is not near expiry', async () => {
         const env = await connected();
-        expect(await getClipAccessToken(env, 'main')).toEqual({ accessToken: 'the-access-token', ciphertext: await ciphertextOf('main') });
+        expect(await getClipAccessToken(env)).toEqual({ accessToken: 'the-access-token', ciphertext: await ciphertextOf(), twitchUserId: '99' });
     });
 
-    test.each([
-        ['no row', async () => { const env = makePortalEnv(); await createCommunity(env.DB, 'main'); return env; }],
-        ['no account', async () => { const env = makePortalEnv(); await createCommunity(env.DB, 'main'); await saveClipSettings(env.DB, 'main', { duration: '10', viewerTitles: true }); return env; }],
-    ])('%s gives unavailable noAccount', async (name, make) => {
-        expect(await getClipAccessToken(await make(), 'main')).toEqual({ unavailable: 'noAccount' });
+    test('no account gives unavailable noAccount', async () => {
+        expect(await getClipAccessToken(makePortalEnv())).toEqual({ unavailable: 'noAccount' });
     });
 
     test.each([
@@ -356,20 +492,21 @@ describe('getClipAccessToken', () => {
         ['no Twitch app', { TWITCH_CLIENT_ID: undefined }],
     ])('%s gives unavailable setup, and does not mark the account', async (name, missing) => {
         const env = await connected();
-        expect(await getClipAccessToken({ ...env, ...missing }, 'main')).toEqual({ unavailable: 'setup' });
-        expect((await row('main')).token_problem).toBeNull();
+        expect(await getClipAccessToken({ ...env, ...missing })).toEqual({ unavailable: 'setup' });
+        expect(await brokenFlag(env)).toBe(0);
     });
 
     test('refreshes a token that expires within 5 minutes, and saves the new tokens', async () => {
         const env = await connected({ expiresAt: Date.now() + 4 * 60 * 1000 });
         const calls = [];
         network.use(twitchTokenHandler({ json: { access_token: 'fresh-a', refresh_token: 'fresh-r', token_type: 'bearer', expires_in: 3600, scope: [] } }, calls));
-        const refreshed = await getClipAccessToken(env, 'main');
+        const refreshed = await getClipAccessToken(env);
         expect(refreshed.accessToken).toBe('fresh-a');
-        expect(refreshed.ciphertext).toBe(await ciphertextOf('main'));
+        expect(refreshed.twitchUserId).toBe('99');
+        expect(refreshed.ciphertext).toBe(await ciphertextOf());
         expect(new URLSearchParams(calls[0].body).get('refresh_token')).toBe('the-refresh-token');
         // The next call uses the saved token.
-        expect((await getClipAccessToken(env, 'main')).accessToken).toBe('fresh-a');
+        expect((await getClipAccessToken(env)).accessToken).toBe('fresh-a');
         expect(calls.length).toBe(1);
     });
 
@@ -377,7 +514,7 @@ describe('getClipAccessToken', () => {
         const env = await connected();
         const calls = [];
         network.use(twitchTokenHandler({}, calls));
-        expect((await getClipAccessToken(env, 'main', { forceRefresh: true })).accessToken).toBe('twitch-access-token');
+        expect((await getClipAccessToken(env, { forceRefresh: true })).accessToken).toBe('twitch-access-token');
         expect(calls.length).toBe(1);
     });
 
@@ -386,11 +523,11 @@ describe('getClipAccessToken', () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(twitchTokenHandler());
         const db = {
-            prepare: (sql) => (sql.startsWith('UPDATE clip_settings SET token_ciphertext')
+            prepare: (sql) => (sql.startsWith('UPDATE clip_account SET token_ciphertext')
                 ? { bind: () => ({ run: async () => ({ meta: { changes: 0 } }) }) }
                 : env.DB.prepare(sql)),
         };
-        await expect(getClipAccessToken({ ...env, DB: db }, 'main')).rejects.toThrow('The clip tokens did not change after a skipped save.');
+        await expect(getClipAccessToken({ ...env, DB: db })).rejects.toThrow('The clip tokens did not change after a skipped save.');
     });
 
     const FRESH_TOKENS = { access_token: 'fresh-a', refresh_token: 'fresh-r', token_type: 'bearer', expires_in: 3600, scope: [] };
@@ -398,85 +535,78 @@ describe('getClipAccessToken', () => {
     test('does not save the refreshed tokens over an account that was connected during the refresh, and uses the stored tokens', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(http.post(TOKEN_URLS.twitch, async () => {
-            await clearClipAccount(env.DB, 'main');
-            await saveClipAccount(env, 'main', account({ twitchUserId: '77', accessToken: 'other-a', refreshToken: 'other-r' }));
+            await clearClipAccount(env.DB);
+            await saveClipAccount(env, account({ twitchUserId: '77', accessToken: 'other-a', refreshToken: 'other-r' }));
             return HttpResponse.json(FRESH_TOKENS);
         }));
-        const result = await getClipAccessToken(env, 'main');
-        expect(result).toEqual({ accessToken: 'other-a', ciphertext: await ciphertextOf('main') });
-        expect((await getClipAccessToken(env, 'main')).accessToken).toBe('other-a');
+        const result = await getClipAccessToken(env);
+        expect(result).toEqual({ accessToken: 'other-a', ciphertext: await ciphertextOf(), twitchUserId: '77' });
+        expect((await getClipAccessToken(env)).accessToken).toBe('other-a');
     });
 
     test('says there is no account when the account was removed during a refresh that worked', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(http.post(TOKEN_URLS.twitch, async () => {
-            await clearClipAccount(env.DB, 'main');
+            await clearClipAccount(env.DB);
             return HttpResponse.json(FRESH_TOKENS);
         }));
-        expect(await getClipAccessToken(env, 'main')).toEqual({ unavailable: 'noAccount' });
+        expect(await getClipAccessToken(env)).toEqual({ unavailable: 'noAccount' });
     });
 
-    test('uses the stored tokens, and sets no problem, when the refresh token was refused because another request refreshed first', async () => {
+    test('uses the stored tokens, and does not mark the account, when the refresh token was refused because another request refreshed first', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(http.post(TOKEN_URLS.twitch, async () => {
             // The other request saves new tokens, so the refresh token that this request used is old.
             await env.DB
-                .prepare('UPDATE clip_settings SET token_ciphertext = ? WHERE community_id = ?')
-                .bind(await encryptTokens(env, 'main', { accessToken: 'newer-a', refreshToken: 'newer-r', expiresAt: Date.now() + HOUR_MS }), 'main')
+                .prepare('UPDATE clip_account SET token_ciphertext = ?')
+                .bind(await encryptTokens(env, { accessToken: 'newer-a', refreshToken: 'newer-r', expiresAt: Date.now() + HOUR_MS }))
                 .run();
             return HttpResponse.json({ status: 400, message: 'Invalid refresh token' }, { status: 400 });
         }));
-        const result = await getClipAccessToken(env, 'main');
-        expect(result).toEqual({ accessToken: 'newer-a', ciphertext: await ciphertextOf('main') });
-        expect((await row('main')).token_problem).toBeNull();
+        const result = await getClipAccessToken(env);
+        expect(result).toEqual({ accessToken: 'newer-a', ciphertext: await ciphertextOf(), twitchUserId: '99' });
+        expect(await brokenFlag(env)).toBe(0);
     });
 
     test('says there is no account when the account was removed during a refresh that was refused', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(http.post(TOKEN_URLS.twitch, async () => {
-            await clearClipAccount(env.DB, 'main');
+            await clearClipAccount(env.DB);
             return HttpResponse.json({ status: 400, message: 'Invalid refresh token' }, { status: 400 });
         }));
-        expect(await getClipAccessToken(env, 'main')).toEqual({ unavailable: 'noAccount' });
+        expect(await getClipAccessToken(env)).toEqual({ unavailable: 'noAccount' });
     });
 
-    test('a rejected refresh sets the token problem', async () => {
+    test('a rejected refresh marks the account as broken', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(twitchTokenHandler({ status: 400, json: { status: 400, message: 'Invalid refresh token' } }));
-        expect(await getClipAccessToken(env, 'main')).toEqual({ unavailable: 'reconnect' });
-        expect((await row('main')).token_problem).toBe('token');
+        expect(await getClipAccessToken(env)).toEqual({ unavailable: 'reconnect' });
+        expect(await brokenFlag(env)).toBe(1);
     });
 
-    test('a token problem returns at once, with no request', async () => {
+    test('a broken account returns at once, with no request', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
-        await setClipProblem(env.DB, 'main', 'token', await ciphertextOf('main'));
-        expect(await getClipAccessToken(env, 'main')).toEqual({ unavailable: 'reconnect' });
+        await setClipTokenBroken(env.DB, await ciphertextOf());
+        expect(await getClipAccessToken(env)).toEqual({ unavailable: 'reconnect' });
     });
 
-    test('a refresh that works clears a token mark that was set while it ran, and keeps a forbidden mark', async () => {
+    test('a refresh that works clears a broken mark that was set while it ran', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
-        const marked = await ciphertextOf('main');
+        const marked = await ciphertextOf();
         network.use(http.post(TOKEN_URLS.twitch, async () => {
-            await setClipProblem(env.DB, 'main', 'token', marked);
-            return HttpResponse.json({ access_token: 'fresh-a', refresh_token: 'fresh-r', token_type: 'bearer', expires_in: 3600, scope: [] });
+            await setClipTokenBroken(env.DB, marked);
+            return HttpResponse.json(FRESH_TOKENS);
         }));
-        expect((await getClipAccessToken(env, 'main')).accessToken).toBe('fresh-a');
-        expect((await row('main')).token_problem).toBeNull();
-
-        await setClipProblem(env.DB, 'main', 'forbidden', await ciphertextOf('main'));
-        const calls = [];
-        network.use(twitchTokenHandler({}, calls));
-        await getClipAccessToken(env, 'main', { forceRefresh: true });
-        expect(calls.length).toBe(1);
-        expect((await row('main')).token_problem).toBe('forbidden');
+        expect((await getClipAccessToken(env)).accessToken).toBe('fresh-a');
+        expect(await brokenFlag(env)).toBe(0);
     });
 
     test('a token that cannot be decrypted is a setup problem, is logged without the text, and does not mark the account', async () => {
         const env = await connected();
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        await env.DB.prepare("UPDATE clip_settings SET token_ciphertext = 'garbage'").run();
-        expect(await getClipAccessToken(env, 'main')).toEqual({ unavailable: 'setup' });
-        expect((await row('main')).token_problem).toBeNull();
+        await env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'garbage'").run();
+        expect(await getClipAccessToken(env)).toEqual({ unavailable: 'setup' });
+        expect(await brokenFlag(env)).toBe(0);
         expect(errors).toHaveBeenCalled();
         expect(JSON.stringify(errors.mock.calls)).not.toContain('garbage');
     });
@@ -485,29 +615,22 @@ describe('getClipAccessToken', () => {
         const env = await connected();
         vi.spyOn(console, 'error').mockImplementation(() => {});
         const otherKey = 'BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
-        expect(await getClipAccessToken({ ...env, TOKEN_ENCRYPTION_KEY: otherKey }, 'main')).toEqual({ unavailable: 'setup' });
-        expect((await row('main')).token_problem).toBeNull();
+        expect(await getClipAccessToken({ ...env, TOKEN_ENCRYPTION_KEY: otherKey })).toEqual({ unavailable: 'setup' });
+        expect(await brokenFlag(env)).toBe(0);
     });
 
-    test('a ciphertext cannot be used by another community', async () => {
+    test('a forbidden mark of a community does not stop the token being used', async () => {
         const env = await connected();
-        await createCommunity(env.DB, 'b');
-        await insertAccount(env.DB, 'b', await ciphertextOf('main'));
-        vi.spyOn(console, 'error').mockImplementation(() => {});
-        expect(await getClipAccessToken(env, 'b')).toEqual({ unavailable: 'setup' });
-    });
-
-    test('a forbidden problem does not stop the token being used', async () => {
-        const env = await connected();
-        await setClipProblem(env.DB, 'main', 'forbidden', await ciphertextOf('main'));
-        expect((await getClipAccessToken(env, 'main')).accessToken).toBe('the-access-token');
+        await createCommunity(env.DB, 'main');
+        await setClipForbidden(env.DB, 'main', '99');
+        expect((await getClipAccessToken(env)).accessToken).toBe('the-access-token');
     });
 
     test('a network error throws and leaves the account alone', async () => {
         const env = await connected({ expiresAt: Date.now() - 1000 });
         network.use(twitchTokenHandler({ status: 500, json: {} }));
-        await expect(getClipAccessToken(env, 'main')).rejects.toThrow();
-        expect((await row('main')).token_problem).toBeNull();
+        await expect(getClipAccessToken(env)).rejects.toThrow();
+        expect(await brokenFlag(env)).toBe(0);
     });
 });
 
@@ -546,8 +669,8 @@ describe('clips', () => {
     test('recordClip stores the clip, and a repeat is ignored', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const clip = { clipId: 'abc', editUrl: null, title: null, requestedBy: null, ciphertext: await ciphertextOf('main') };
+        await saveClipAccount(env, account());
+        const clip = { ...CLIP, clipId: 'abc', twitchUserId: '99' };
         await recordClip(env.DB, 'main', clip);
         await recordClip(env.DB, 'main', clip);
         expect((await listRecentClips(env.DB, 'main', Date.now())).length).toBe(1);
@@ -556,25 +679,35 @@ describe('clips', () => {
     test('recordClip saves nothing when the account that made the clip was removed or replaced', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        const oldCiphertext = await ciphertextOf('main');
-        const clip = { editUrl: null, title: null, requestedBy: null, ciphertext: oldCiphertext };
-        await clearClipAccount(env.DB, 'main');
+        await saveClipAccount(env, account());
+        const clip = { ...CLIP, twitchUserId: '99' };
+        await clearClipAccount(env.DB);
         await recordClip(env.DB, 'main', { ...clip, clipId: 'removed' });
-        await saveClipAccount(env, 'main', account({ twitchUserId: '100' }));
+        await saveClipAccount(env, account({ twitchUserId: '100' }));
         await recordClip(env.DB, 'main', { ...clip, clipId: 'replaced' });
         expect((await listRecentClips(env.DB, 'main', Date.now())).length).toBe(0);
     });
 
+    test('recordClip saves the clip after the tokens of the same account were refreshed', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        await saveClipAccount(env, account());
+        await env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'refreshed'").run();
+        await recordClip(env.DB, 'main', { ...CLIP, clipId: 'abc', twitchUserId: '99' });
+        expect((await listRecentClips(env.DB, 'main', Date.now())).length).toBe(1);
+    });
+
     describe('channelChangeStatements', () => {
-        // Two communities with an account and a clip each. `main` has the channel 10.
-        async function channelSetup(problem) {
+        // Two communities with a clip each, and the account connected. `main` has the channel 10.
+        async function channelSetup(forbidden) {
             const env = makePortalEnv();
+            await saveClipAccount(env, account());
             for (const id of ['main', 'other']) {
                 await createCommunity(env.DB, id);
-                await saveClipAccount(env, id, account());
                 await env.DB.prepare('INSERT INTO clips (community_id, clip_id) VALUES (?, ?)').bind(id, `clip-${id}`).run();
-                await setClipProblem(env.DB, id, problem, await ciphertextOf(id));
+                if (forbidden) {
+                    await setClipForbidden(env.DB, id, '99');
+                }
             }
             await env.DB.prepare("UPDATE communities SET twitch_channel_id = '10', twitch_channel_name = 'Chan' WHERE id = 'main'").run();
             return env;
@@ -582,62 +715,54 @@ describe('clips', () => {
 
         const clipIds = async (env) => (await env.DB.prepare('SELECT clip_id FROM clips').all()).results.map((r) => r.clip_id);
 
-        test('deletes the clips and clears a forbidden mark of the community, and keeps the account and other communities', async () => {
-            const env = await channelSetup('forbidden');
+        test('deletes the clips and clears the forbidden mark of the community, and keeps the account and other communities', async () => {
+            const env = await channelSetup(true);
             await env.DB.batch(channelChangeStatements(env.DB, 'main', '10'));
             expect(await clipIds(env)).toEqual(['clip-other']);
-            const settings = await getClipSettings(env.DB, 'main');
-            expect(settings.problem).toBe(null);
-            expect(settings.account.displayName).toBe('Clipper');
-            expect((await getClipSettings(env.DB, 'other')).problem).toBe('forbidden');
-        });
-
-        test('keeps a token mark', async () => {
-            const env = await channelSetup('token');
-            await env.DB.batch(channelChangeStatements(env.DB, 'main', '10'));
-            expect(await clipIds(env)).toEqual(['clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe('token');
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(false);
+            expect((await getClipAccount(env.DB)).displayName).toBe('Clipper');
+            expect((await getClipSettings(env.DB, 'other')).forbidden).toBe(true);
         });
 
         test('works for a removed channel (null)', async () => {
-            const env = await channelSetup('forbidden');
+            const env = await channelSetup(true);
             await env.DB.prepare("UPDATE communities SET twitch_channel_id = NULL, twitch_channel_name = NULL WHERE id = 'main'").run();
             await env.DB.batch(channelChangeStatements(env.DB, 'main', null));
             expect(await clipIds(env)).toEqual(['clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe(null);
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(false);
         });
 
         test('changes nothing when the community does not have that channel', async () => {
-            const env = await channelSetup('forbidden');
+            const env = await channelSetup(true);
             await env.DB.batch(channelChangeStatements(env.DB, 'main', '11'));
             await env.DB.batch(channelChangeStatements(env.DB, 'main', null));
             expect((await clipIds(env)).sort()).toEqual(['clip-main', 'clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe('forbidden');
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(true);
         });
 
         test('run with setTwitchChannel, they run when the channel is set', async () => {
-            const env = await channelSetup('forbidden');
+            const env = await channelSetup(true);
             const result = await setTwitchChannel(env.DB, 'main', { id: '11', name: 'New' }, channelChangeStatements(env.DB, 'main', '11'));
             expect(result).toEqual({ status: 'saved' });
             expect(await clipIds(env)).toEqual(['clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe(null);
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(false);
         });
 
         test('run with setTwitchChannel, they change nothing when another community has the channel', async () => {
-            const env = await channelSetup('forbidden');
+            const env = await channelSetup(true);
             await createCommunity(env.DB, 'third');
             await setTwitchChannel(env.DB, 'third', { id: '11', name: 'Taken' });
             const result = await setTwitchChannel(env.DB, 'main', { id: '11', name: 'Taken' }, channelChangeStatements(env.DB, 'main', '11'));
             expect(result.takenBy.id).toBe('third');
             expect((await clipIds(env)).sort()).toEqual(['clip-main', 'clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe('forbidden');
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(true);
         });
 
         test('run with clearTwitchChannel, they run when the channel is removed', async () => {
-            const env = await channelSetup('forbidden');
+            const env = await channelSetup(true);
             await clearTwitchChannel(env.DB, 'main', channelChangeStatements(env.DB, 'main', null));
             expect(await clipIds(env)).toEqual(['clip-other']);
-            expect((await getClipSettings(env.DB, 'main')).problem).toBe(null);
+            expect((await getClipSettings(env.DB, 'main')).forbidden).toBe(false);
         });
     });
 
@@ -662,92 +787,85 @@ describe('clips', () => {
         expect(results.map((r) => r.clip_id)).toEqual(['newer']);
     });
 
-    test('deleting a community deletes its clips and settings', async () => {
+    test('deleting a community deletes its clips and settings, and keeps the account', async () => {
         const env = makePortalEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', account());
-        await recordClip(env.DB, 'main', { clipId: 'abc', editUrl: null, title: null, requestedBy: null, ciphertext: await ciphertextOf('main') });
+        await saveClipAccount(env, account());
+        await recordClip(env.DB, 'main', { ...CLIP, clipId: 'abc', twitchUserId: '99' });
+        await setClipForbidden(env.DB, 'main', '99');
         await env.DB.prepare("DELETE FROM communities WHERE id = 'main'").run();
         expect(await row('main')).toBeNull();
         expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM clips').first()).n).toBe(0);
+        expect(await getClipAccount(env.DB)).not.toBeNull();
     });
 });
 
-describe('accounts for the hourly run', () => {
-    async function connectedAccounts(ids) {
+describe('the account for the hourly run', () => {
+    test('getClipAccountToCheck returns the ciphertext of the connected account', async () => {
         const env = makePortalEnv();
-        for (const id of ids) {
-            await createCommunity(env.DB, id);
-            await saveClipAccount(env, id, account());
-        }
-        return env;
-    }
-
-    test('listClipAccountsToCheck takes the oldest check first, then the community ID', async () => {
-        const env = await connectedAccounts(['a', 'b', 'c', 'd']);
-        await env.DB.prepare("UPDATE clip_settings SET checked_at = '2030-01-01 02:00:00' WHERE community_id IN ('a', 'd')").run();
-        await env.DB.prepare("UPDATE clip_settings SET checked_at = '2030-01-01 01:00:00' WHERE community_id IN ('b', 'c')").run();
-        const list = await listClipAccountsToCheck(env.DB, 10);
-        expect(list.map((item) => item.communityId)).toEqual(['b', 'c', 'a', 'd']);
-        expect(list[0].ciphertext).toBe(await ciphertextOf('b'));
+        await saveClipAccount(env, account());
+        expect(await getClipAccountToCheck(env.DB)).toEqual({ ciphertext: await ciphertextOf() });
     });
 
-    test('listClipAccountsToCheck leaves out accounts that must be connected again', async () => {
-        const env = await connectedAccounts(['a', 'b', 'c']);
-        await setClipProblem(env.DB, 'b', 'token', await ciphertextOf('b'));
-        await setClipProblem(env.DB, 'c', 'forbidden', await ciphertextOf('c'));
-        const list = await listClipAccountsToCheck(env.DB, 10);
-        expect(list.map((item) => item.communityId)).toEqual(['a', 'c']);
+    test('getClipAccountToCheck is null without an account', async () => {
+        expect(await getClipAccountToCheck(workerEnv.DB)).toBeNull();
     });
 
-    test('listClipAccountsToCheck returns at most the limit', async () => {
-        const env = await connectedAccounts(['a', 'b', 'c']);
-        expect((await listClipAccountsToCheck(env.DB, 2)).length).toBe(2);
-    });
-
-    test('saveClipChecks saves new tokens, marks broken accounts, and skips an account that changed', async () => {
+    test('getClipAccountToCheck is null for an account that must be connected again', async () => {
         const env = makePortalEnv();
-        for (const id of ['a', 'b', 'c']) {
-            await createCommunity(env.DB, id);
-            await saveClipAccount(env, id, account());
-        }
-        const [a, b, c] = await Promise.all(['a', 'b', 'c'].map((id) => row(id)));
-        await saveClipChecks(env.DB, [
-            { communityId: 'a', oldCiphertext: a.token_ciphertext, outcome: 'refreshed', ciphertext: 'v1.new.text' },
-            { communityId: 'b', oldCiphertext: b.token_ciphertext, outcome: 'broken' },
-            { communityId: 'c', oldCiphertext: 'stale', outcome: 'refreshed', ciphertext: 'v1.stale.text' },
-        ], NOW);
-        expect(await row('a')).toMatchObject({ token_ciphertext: 'v1.new.text', checked_at: '2030-01-02 03:47:00' });
-        expect(await row('b')).toMatchObject({ token_ciphertext: b.token_ciphertext, token_problem: 'token', checked_at: '2030-01-02 03:47:00' });
-        expect(await row('c')).toMatchObject({ token_ciphertext: c.token_ciphertext, checked_at: c.checked_at });
+        await saveClipAccount(env, account());
+        await setClipTokenBroken(env.DB, await ciphertextOf());
+        expect(await getClipAccountToCheck(env.DB)).toBeNull();
     });
 
-    test('saveClipChecks records the time of a failed check and changes nothing else', async () => {
+    test('saveClipCheck saves new tokens for a refreshed account', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'a');
-        await saveClipAccount(env, 'a', account());
-        const before = await row('a');
-        await saveClipChecks(env.DB, [{ communityId: 'a', oldCiphertext: before.token_ciphertext, outcome: 'failed' }], NOW);
-        expect(await row('a')).toEqual({ ...before, checked_at: '2030-01-02 03:47:00' });
+        await saveClipAccount(env, account());
+        const before = await clipAccountRow(env.DB);
+        await saveClipCheck(env.DB, { oldCiphertext: before.token_ciphertext, outcome: 'refreshed', ciphertext: 'v1.new.text' });
+        expect(await clipAccountRow(env.DB)).toMatchObject({ token_ciphertext: 'v1.new.text' });
     });
 
-    test('saveClipChecks keeps the old tokens for a valid check, and clears a token mark', async () => {
+    test('saveClipCheck marks a broken account', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'a');
-        await saveClipAccount(env, 'a', account());
-        const before = await row('a');
-        await setClipProblem(env.DB, 'a', 'token', before.token_ciphertext);
-        await saveClipChecks(env.DB, [{ communityId: 'a', oldCiphertext: before.token_ciphertext, outcome: 'valid' }], NOW);
-        expect(await row('a')).toMatchObject({ token_ciphertext: before.token_ciphertext, token_problem: null, checked_at: '2030-01-02 03:47:00' });
+        await saveClipAccount(env, account());
+        const before = await clipAccountRow(env.DB);
+        await saveClipCheck(env.DB, { oldCiphertext: before.token_ciphertext, outcome: 'broken' });
+        expect(await clipAccountRow(env.DB)).toMatchObject({ token_ciphertext: before.token_ciphertext, token_broken: 1 });
     });
 
-    test('saveClipChecks keeps a forbidden mark for a valid check', async () => {
+    test('saveClipCheck skips an account that changed after the run read it', async () => {
         const env = makePortalEnv();
-        await createCommunity(env.DB, 'a');
-        await saveClipAccount(env, 'a', account());
-        const before = await row('a');
-        await setClipProblem(env.DB, 'a', 'forbidden', before.token_ciphertext);
-        await saveClipChecks(env.DB, [{ communityId: 'a', oldCiphertext: before.token_ciphertext, outcome: 'valid' }], NOW);
-        expect((await row('a')).token_problem).toBe('forbidden');
+        await saveClipAccount(env, account());
+        const before = await clipAccountRow(env.DB);
+        await saveClipCheck(env.DB, { oldCiphertext: 'stale', outcome: 'refreshed', ciphertext: 'v1.stale.text' });
+        await saveClipCheck(env.DB, { oldCiphertext: 'stale', outcome: 'broken' });
+        expect(await clipAccountRow(env.DB)).toEqual(before);
+    });
+
+    test('saveClipCheck changes nothing for a failed check', async () => {
+        const env = makePortalEnv();
+        await saveClipAccount(env, account());
+        const before = await clipAccountRow(env.DB);
+        await saveClipCheck(env.DB, { oldCiphertext: before.token_ciphertext, outcome: 'failed' });
+        expect(await clipAccountRow(env.DB)).toEqual(before);
+    });
+
+    test('saveClipCheck keeps the old tokens for a valid check, and clears a broken mark', async () => {
+        const env = makePortalEnv();
+        await saveClipAccount(env, account());
+        const before = await clipAccountRow(env.DB);
+        await setClipTokenBroken(env.DB, before.token_ciphertext);
+        await saveClipCheck(env.DB, { oldCiphertext: before.token_ciphertext, outcome: 'valid' });
+        expect(await clipAccountRow(env.DB)).toMatchObject({ token_ciphertext: before.token_ciphertext, token_broken: 0 });
+    });
+
+    test('saveClipCheck keeps the forbidden marks of the communities', async () => {
+        const env = makePortalEnv();
+        await createCommunity(env.DB, 'main');
+        await saveClipAccount(env, account());
+        await setClipForbidden(env.DB, 'main', '99');
+        await saveClipCheck(env.DB, { oldCiphertext: await ciphertextOf(), outcome: 'refreshed', ciphertext: 'v1.new.text' });
+        expect((await row('main')).forbidden).toBe(1);
     });
 });

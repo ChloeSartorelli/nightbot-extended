@@ -1,13 +1,14 @@
 import { expect, test, vi } from 'vitest';
 import * as oauth from 'oauth4webapi';
+import { sha256Hex } from '../../../src/crypto.js';
 import { createSession, getSessionUser } from '../../../src/portal/auth/sessions.js';
 import { findLogin, listLogins, loadAccess, removeLogin } from '../../../src/portal/store/users.js';
 import { removeOwner } from '../../../src/portal/store/members.js';
 import { createPortal } from '../../../src/portal/index.js';
 import { ADMIN_ORIGIN, count, expectErrorRedirect, flashHtml, get, makePortalEnv, post, signIn, withFlashCookie } from '../../helpers/portal.js';
-import { failingDb } from '../../helpers/clip.js';
-import { createCommunity, enableFeature } from '../../helpers/communities.js';
-import { getClipAccessToken, getClipSettings, saveClipAccount } from '../../../src/features/clip/store.js';
+import { createCommunity } from '../../helpers/communities.js';
+import { connectLinkRows, expireConnectLinks } from '../../helpers/clip.js';
+import { createClipConnectLink, getClipAccessToken, getClipAccount, saveClipAccount } from '../../../src/features/clip/store.js';
 import { inviteState, insertInvite } from '../../helpers/invites.js';
 import { addLoginRow, makeUser } from '../../helpers/users.js';
 import { network } from '../../network.js';
@@ -757,18 +758,16 @@ test('a failed sign-in is a 400 with an error flash and no flash cookie', async 
     expect(withFlashCookie('', response)).toBe('');
 });
 
-// Connecting a Twitch account for clips.
+// Connecting the site's Twitch account for clips.
 
-const CLIP_PATH = '/c/main/clip';
+const CLIP_PATH = '/clip-account';
 const CLIP_TOKEN = { access_token: 'clip-access-token', token_type: 'bearer', expires_in: 3600, refresh_token: 'clip-refresh-token', scope: ['clips:edit'] };
 
-// An admin of the community "main", with the clip feature on.
+// A system owner.
 async function clipSetup() {
     const env = makePortalEnv();
-    await createCommunity(env.DB, 'main');
-    await enableFeature(env.DB, 'main', 'clip');
-    const admin = await signIn(env, { provider: 'discord', name: 'Ada', roles: { main: 'admin' } });
-    return { env, admin };
+    const owner = await signIn(env, { provider: 'discord', name: 'Olly', owner: true });
+    return { env, owner };
 }
 
 // Answers the revoke requests of Twitch. Returns the tokens that were revoked, in order.
@@ -778,25 +777,22 @@ function mockRevokes(options = {}) {
     return { tokens: () => calls.map((call) => new URLSearchParams(call.body).get('token')) };
 }
 
-async function beginClip(env, sessionCookie, { addLogin = false } = {}) {
-    const { response } = await get(env, `${CLIP_PATH}/${addLogin ? 'connect-and-login' : 'connect'}`, {
-        cookie: sessionCookie,
-        headers: FROM_PORTAL,
-    });
+async function beginClip(env, sessionCookie) {
+    const { response } = await get(env, `${CLIP_PATH}/connect`, { cookie: sessionCookie, headers: FROM_PORTAL });
     const location = new URL(response.headers.get('Location'));
     return { response, location, oauthCookie: response.headers.getSetCookie()[0].split(';')[0], state: location.searchParams.get('state') };
 }
 
 // Runs the whole flow up to the callback. Returns the callback Response.
-async function connectClip(env, sessionCookie, { addLogin = false, token = CLIP_TOKEN, send = sessionCookie } = {}) {
+async function connectClip(env, sessionCookie, { token = CLIP_TOKEN, send = sessionCookie } = {}) {
     mockProviders({ twitch: { token: { json: token } } });
-    const { oauthCookie, state } = await beginClip(env, sessionCookie, { addLogin });
+    const { oauthCookie, state } = await beginClip(env, sessionCookie);
     return callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${send}` });
 }
 
 test('starting a clip connect asks Twitch for clips:edit, shows the approval page, and keeps PKCE and state', async () => {
-    const { env, admin } = await clipSetup();
-    const { response, location, oauthCookie, state } = await beginClip(env, admin.cookie, { addLogin: true });
+    const { env, owner } = await clipSetup();
+    const { response, location, oauthCookie, state } = await beginClip(env, owner.cookie);
     expect(response.status).toBe(302);
     expect(location.origin + location.pathname).toBe('https://id.twitch.tv/oauth2/authorize');
     expect(location.searchParams.get('scope')).toBe('clips:edit');
@@ -805,212 +801,301 @@ test('starting a clip connect asks Twitch for clips:edit, shows the approval pag
     expect(location.searchParams.get('code_challenge_method')).toBe('S256');
     const saved = readSaved(oauthCookie);
     expect(saved).toMatchObject({ provider: 'twitch', state, invite: null, link: null });
-    expect(saved.clip).toEqual({ communityId: 'main', userId: admin.user.id, addLogin: true });
+    expect(saved.clip).toEqual({ userId: owner.user.id, fromLink: false });
     expect(await oauth.calculatePKCECodeChallenge(saved.codeVerifier)).toBe(location.searchParams.get('code_challenge'));
 });
 
 test('a clip connect saves the account and its tokens, and does not add a login or a session', async () => {
-    const { env, admin } = await clipSetup();
-    const response = await connectClip(env, admin.cookie);
+    const { env, owner } = await clipSetup();
+    const response = await connectClip(env, owner.cookie);
 
     expect(response.status).toBe(303);
     expect(response.headers.get('Location')).toBe(CLIP_PATH);
     expect(sessionTokenFrom(response)).toBe(null);
     expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
-    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(admin.cookie, response) });
+    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(owner.cookie, response) });
     expect(page.body).toContain(flashHtml('success', 'Connected as Night.'));
-    expect((await getClipSettings(env.DB, 'main')).account).toEqual({ twitchUserId: '11785491', displayName: 'Night' });
-    expect(await getClipAccessToken(env, 'main')).toMatchObject({ accessToken: 'clip-access-token' });
+    expect(await getClipAccount(env.DB)).toEqual({ twitchUserId: '11785491', displayName: 'Night', broken: false });
+    expect(await getClipAccessToken(env)).toMatchObject({ accessToken: 'clip-access-token' });
     expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
     expect(await count(env, 'sessions')).toBe(1);
-});
-
-test('a clip connect with addLogin adds the Twitch account as a login of the user', async () => {
-    const { env, admin } = await clipSetup();
-    const response = await connectClip(env, admin.cookie, { addLogin: true });
-    expect(response.headers.get('Location')).toBe(CLIP_PATH);
-    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(admin.cookie, response) });
-    expect(page.body).toContain(flashHtml('success', 'Connected as Night. You can now sign in with this Twitch account.'));
-    expect(await findLogin(env.DB, 'twitch', '11785491')).toEqual({ userId: admin.user.id });
-});
-
-test('a clip connect with addLogin for a login the user already has only updates the name', async () => {
-    const { env, admin } = await clipSetup();
-    await addLoginRow(env.DB, admin.user.id, 'twitch', '11785491', 'Old name');
-    const response = await connectClip(env, admin.cookie, { addLogin: true });
-    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(admin.cookie, response) });
-    expect(page.body).toContain('Connected as Night. You can now sign in with this Twitch account.');
-    const logins = (await listLogins(env.DB, admin.user.id)).filter((login) => login.provider === 'twitch');
-    expect(logins).toHaveLength(1);
-    expect(logins[0].displayName).toBe('Night');
-});
-
-test('a clip connect with addLogin does not take a login that belongs to another user', async () => {
-    const { env, admin } = await clipSetup();
-    const other = await makeUser(env.DB, 'twitch', '11785491', 'Other');
-    const response = await connectClip(env, admin.cookie, { addLogin: true });
-    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(admin.cookie, response) });
-    expect(page.body).toContain(flashHtml('success', 'Connected as Night. This Twitch account is already a login of another portal user, so it was not added to your account.'));
-    expect(await findLogin(env.DB, 'twitch', '11785491')).toEqual({ userId: other.id });
-    expect((await getClipSettings(env.DB, 'main')).account.twitchUserId).toBe('11785491');
 });
 
 test.each([
     ['an empty scope', { ...CLIP_TOKEN, scope: [] }],
     ['another scope', { ...CLIP_TOKEN, scope: ['user:read:email'] }],
-    ['no refresh token', { ...CLIP_TOKEN, refresh_token: undefined }],
-    ['no expires_in', { ...CLIP_TOKEN, expires_in: undefined }],
 ])('a clip connect is refused with %s, and the new tokens are revoked', async (name, token) => {
-    const { env, admin } = await clipSetup();
+    const { env, owner } = await clipSetup();
     const revokes = mockRevokes();
-    const response = await connectClip(env, admin.cookie, { token, addLogin: true });
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'Twitch did not give permission to make clips. Try again.');
-    expect((await getClipSettings(env.DB, 'main')).account).toBe(null);
+    const response = await connectClip(env, owner.cookie, { token });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'Twitch did not give permission to make clips. Try again.');
+    expect(await getClipAccount(env.DB)).toBe(null);
     expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
-    expect(revokes.tokens()).toEqual(token.refresh_token ? ['clip-access-token', 'clip-refresh-token'] : ['clip-access-token']);
+    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
+});
+
+test.each([
+    ['no refresh token', { ...CLIP_TOKEN, refresh_token: undefined }, ['clip-access-token']],
+    ['no expires_in', { ...CLIP_TOKEN, expires_in: undefined }, ['clip-access-token', 'clip-refresh-token']],
+])('a clip connect with %s is refused as unusable, logged, and the new tokens are revoked', async (name, token, revoked) => {
+    const { env, owner } = await clipSetup();
+    const revokes = mockRevokes();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const response = await connectClip(env, owner.cookie, { token });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'Twitch sent an answer that could not be used, so the account was not connected. Try again.');
+    expect(await getClipAccount(env.DB)).toBe(null);
+    expect(errors).toHaveBeenCalledWith('Clip token answer not usable', expect.objectContaining({ name: 'Error' }));
+    expect(revokes.tokens()).toEqual(revoked);
 });
 
 test('a clip connect is refused when an account was connected meanwhile, and the new tokens are revoked', async () => {
-    const { env, admin } = await clipSetup();
+    const { env, owner } = await clipSetup();
     mockProviders({ twitch: { token: { json: { ...CLIP_TOKEN, access_token: 'second-access-token' } } } });
     const revokes = mockRevokes();
-    const started = await beginClip(env, admin.cookie, { addLogin: true });
-    await saveClipAccount(env, 'main', {
+    const started = await beginClip(env, owner.cookie);
+    await saveClipAccount(env, {
         twitchUserId: '77', displayName: 'First', accessToken: 'first-access-token', refreshToken: 'first-refresh-token', expiresAt: Date.now() + 3600 * 1000,
     });
-    const response = await callback(env, 'twitch', { state: started.state, cookie: `${started.oauthCookie}; ${admin.cookie}` });
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'A Twitch account is already connected. Remove it first.');
-    expect((await getClipSettings(env.DB, 'main')).account.twitchUserId).toBe('77');
-    expect((await getClipAccessToken(env, 'main')).accessToken).toBe('first-access-token');
-    expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
+    const response = await callback(env, 'twitch', { state: started.state, cookie: `${started.oauthCookie}; ${owner.cookie}` });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'A Twitch account is already connected. Remove it first.');
+    expect((await getClipAccount(env.DB)).twitchUserId).toBe('77');
+    expect((await getClipAccessToken(env)).accessToken).toBe('first-access-token');
     expect(revokes.tokens()).toEqual(['second-access-token', 'clip-refresh-token']);
 });
 
-test('a clip connect that fails to save revokes the new tokens, logs it, and shows an error on the Clips page', async () => {
-    const { env, admin } = await clipSetup();
+test('a clip connect that fails to save revokes the new tokens, logs it, and shows an error on the Clips account page', async () => {
+    const { env, owner } = await clipSetup();
     const revokes = mockRevokes();
     const errors = errorCalls();
     mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
-    const { oauthCookie, state } = await beginClip(env, admin.cookie);
-    const response = await callback({ ...env, TOKEN_ENCRYPTION_KEY: 'not a key' }, 'twitch', { state, cookie: `${oauthCookie}; ${admin.cookie}` });
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'The Twitch account was not connected, because of an error. Try again.');
+    const { oauthCookie, state } = await beginClip(env, owner.cookie);
+    const response = await callback({ ...env, TOKEN_ENCRYPTION_KEY: 'not a key' }, 'twitch', { state, cookie: `${oauthCookie}; ${owner.cookie}` });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'The Twitch account was not connected, because of an error. Try again.');
     expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
-    expect((await getClipSettings(env.DB, 'main')).account).toBe(null);
+    expect(await getClipAccount(env.DB)).toBe(null);
     expect(errors.mock.calls.some((call) => call[0] === 'Clip account save failed')).toBe(true);
 });
 
-test('a clip connect keeps the account, and says so, when the login cannot be added', async () => {
-    const { env, admin } = await clipSetup();
-    const errors = errorCalls();
-    // The login lookup fails after the account is saved.
-    const db = failingDb(env.DB, 'SELECT user_id FROM logins WHERE provider = ?');
-    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
-    const { oauthCookie, state } = await beginClip(env, admin.cookie, { addLogin: true });
-    const response = await callback({ ...env, DB: db }, 'twitch', { state, cookie: `${oauthCookie}; ${admin.cookie}` });
-    expect(response.headers.get('Location')).toBe(CLIP_PATH);
-    const page = await get(env, CLIP_PATH, { cookie: withFlashCookie(admin.cookie, response) });
-    expect(page.body).toContain(flashHtml('success', 'Connected as Night. The login was not added to your account because of an error.'));
-    expect((await getClipSettings(env.DB, 'main')).account.twitchUserId).toBe('11785491');
-    expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
-    expect(errors.mock.calls.some((call) => call[0] === 'Twitch login add failed')).toBe(true);
-});
-
 test('a clip connect whose profile request fails revokes the new tokens', async () => {
-    const { env, admin } = await clipSetup();
+    const { env, owner } = await clipSetup();
     const revokes = mockRevokes();
     errorCalls();
     mockProviders({ twitch: { token: { json: CLIP_TOKEN }, profile: { status: 500, json: {} } } });
-    const { oauthCookie, state } = await beginClip(env, admin.cookie);
-    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${admin.cookie}` });
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
+    const { oauthCookie, state } = await beginClip(env, owner.cookie);
+    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${owner.cookie}` });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
     expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
 });
 
-const NO_LONGER = 'The Twitch account was not connected. Your access or the Clips setting changed while you were at Twitch.';
+const NO_LONGER = 'The Twitch account was not connected. Your access changed while you were at Twitch.';
 
 // Something changes while the person is at Twitch. `change(env)` runs after the start.
 test.each([
-    ['the user was made an editor', (env) => env.DB.prepare("UPDATE community_roles SET role = 'editor'").run(), '/c/main'],
-    ['the feature was turned off', (env) => env.DB.prepare('DELETE FROM community_features').run(), '/c/main'],
-    ['the user lost every role', (env) => env.DB.prepare('DELETE FROM community_roles').run(), '/'],
-    ['the community was deleted', (env) => env.DB.prepare('DELETE FROM communities').run(), '/'],
-    // The access check comes first, so a person who lost access is not sent to the Clips page.
-    ['the user lost every role and Twitch gave no clip permission', (env) => env.DB.prepare('DELETE FROM community_roles').run(), '/', { ...CLIP_TOKEN, scope: [] }],
+    ['the user is no longer a system owner', (env) => env.DB.prepare('UPDATE users SET is_owner = 0').run(), '/'],
+    ['the user was deleted', (env) => env.DB.prepare('DELETE FROM users').run(), '/'],
+    // The access check comes first, so a person who lost access is not sent to the Clips account page.
+    ['the user is no longer a system owner and Twitch gave no clip permission', (env) => env.DB.prepare('UPDATE users SET is_owner = 0').run(), '/', { ...CLIP_TOKEN, scope: [] }],
 ])('a clip connect is refused when %s, and the new tokens are revoked', async (name, change, location, token = CLIP_TOKEN) => {
-    const { env, admin } = await clipSetup();
+    const { env, owner } = await clipSetup();
     mockProviders({ twitch: { token: { json: token } } });
     const revokes = mockRevokes();
-    const started = await beginClip(env, admin.cookie);
+    const started = await beginClip(env, owner.cookie);
     await change(env);
-    const response = await callback(env, 'twitch', { state: started.state, cookie: `${started.oauthCookie}; ${admin.cookie}` });
-    await expectErrorRedirect(env, admin.cookie, { response }, location, NO_LONGER);
-    expect(await count(env, 'clip_settings')).toBe(0);
+    const response = await callback(env, 'twitch', { state: started.state, cookie: `${started.oauthCookie}; ${owner.cookie}` });
+    await expectErrorRedirect(env, owner.cookie, { response }, location, NO_LONGER);
+    expect(await count(env, 'clip_account')).toBe(0);
     expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
 });
 
 test('a clip connect is refused when another user, or nobody, is signed in at the callback', async () => {
-    const { env, admin } = await clipSetup();
+    const { env, owner } = await clipSetup();
     const revokes = mockRevokes();
-    const other = await signIn(env, { provider: 'discord', roles: { main: 'admin' } });
-    const byOther = await connectClip(env, admin.cookie, { send: other.cookie });
-    await expectErrorRedirect(env, other.cookie, { response: byOther }, '/c/main', NO_LONGER);
-    const signedOut = await connectClip(env, admin.cookie, { send: '' });
+    const other = await signIn(env, { provider: 'discord', owner: true });
+    const byOther = await connectClip(env, owner.cookie, { send: other.cookie });
+    await expectErrorRedirect(env, other.cookie, { response: byOther }, CLIP_PATH, NO_LONGER);
+    const byAdmin = await signIn(env, { provider: 'discord' });
+    const asNonOwner = await connectClip(env, owner.cookie, { send: byAdmin.cookie });
+    await expectErrorRedirect(env, byAdmin.cookie, { response: asNonOwner }, '/', NO_LONGER);
+    const signedOut = await connectClip(env, owner.cookie, { send: '' });
     expect(signedOut.status).toBe(303);
     expect(signedOut.headers.get('Location')).toBe('/');
-    expect(await count(env, 'clip_settings')).toBe(0);
-    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token', 'clip-access-token', 'clip-refresh-token']);
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(revokes.tokens()).toEqual(Array(3).fill(['clip-access-token', 'clip-refresh-token']).flat());
 });
 
-test('a clip connect revokes the new tokens, and does not hide the error, when a permission check fails unexpectedly', async () => {
-    const { env, admin } = await clipSetup();
+// A connect link: the person has no session, so the flow ends on the home page.
+
+// Opens a link made by `owner`. Returns what the browser keeps, like beginClip().
+async function beginClipFromLink(env, owner) {
+    const token = await createClipConnectLink(env.DB, owner.user.id);
+    const { response } = await get(env, `/clip-connect/${token}`);
+    const location = new URL(response.headers.get('Location'));
+    return { response, oauthCookie: response.headers.getSetCookie()[0].split(';')[0], state: location.searchParams.get('state') };
+}
+
+test('a clip connect from a link saves the account with no session, and goes to the home page', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const { oauthCookie, state } = await beginClipFromLink(env, owner);
+    const response = await callback(env, 'twitch', { state, cookie: oauthCookie });
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toBe('/');
+    expect(sessionTokenFrom(response)).toBe(null);
+    const home = await get(env, '/', { cookie: withFlashCookie('', response) });
+    expect(home.body).toContain(flashHtml('success', 'Connected as Night.'));
+    expect(await getClipAccount(env.DB)).toEqual({ twitchUserId: '11785491', displayName: 'Night', broken: false });
+    expect(await findLogin(env.DB, 'twitch', '11785491')).toBe(null);
+    expect(await count(env, 'sessions')).toBe(1);
+});
+
+test('a clip connect from a link is refused when the user is no longer an owner, and the new tokens are revoked', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const revokes = mockRevokes();
+    const { oauthCookie, state } = await beginClipFromLink(env, owner);
+    await env.DB.prepare('UPDATE users SET is_owner = 0').run();
+    const response = await callback(env, 'twitch', { state, cookie: oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', NO_LONGER);
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
+});
+
+test('a clip connect from a link is refused when the user was deleted (which deletes the link), and the new tokens are revoked', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const revokes = mockRevokes();
+    const { oauthCookie, state } = await beginClipFromLink(env, owner);
+    await env.DB.prepare('DELETE FROM users').run();
+    const response = await callback(env, 'twitch', { state, cookie: oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'The Twitch account was not connected. The connect link has expired or was used.');
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
+});
+
+test('a clip connect from a link goes to the home page for every error, and revokes the new tokens', async () => {
+    const { env, owner } = await clipSetup();
     const revokes = mockRevokes();
     errorCalls();
+
+    mockProviders({ twitch: { token: { json: { ...CLIP_TOKEN, scope: [] } } } });
+    let started = await beginClipFromLink(env, owner);
+    let response = await callback(env, 'twitch', { state: started.state, cookie: started.oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'Twitch did not give permission to make clips. Try again.');
+
     mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
-    const { oauthCookie, state } = await beginClip(env, admin.cookie);
-    const realDb = env.DB;
-    const failingEnv = {
-        ...env,
-        DB: {
-            prepare(sql) {
-                if (sql.includes('community_features')) {
-                    throw new Error('db down');
-                }
-                return realDb.prepare(sql);
-            },
-        },
-    };
-    const response = await callback(failingEnv, 'twitch', { state, cookie: `${oauthCookie}; ${admin.cookie}` });
-    expect(response.status).toBe(500);
-    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
-    expect(await count(env, 'clip_settings')).toBe(0);
+    started = await beginClipFromLink(env, owner);
+    response = await callback({ ...env, TOKEN_ENCRYPTION_KEY: 'not a key' }, 'twitch', { state: started.state, cookie: started.oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'The Twitch account was not connected, because of an error. Try again.');
+
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN }, profile: { status: 500, json: {} } } });
+    started = await beginClipFromLink(env, owner);
+    response = await callback(env, 'twitch', { state: started.state, cookie: started.oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'Twitch did not connect the account.');
+
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    started = await beginClipFromLink(env, owner);
+    const cancelled = await callbackAt(
+        env,
+        `/callback/twitch?error=access_denied&code=the-auth-code&state=${started.state}`,
+        started.oauthCookie
+    );
+    await expectErrorRedirect(env, '', { response: cancelled }, '/', 'Twitch did not connect the account.');
+
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(revokes.tokens().length).toBeGreaterThan(0);
 });
 
-test('cancelling at Twitch goes back to the Clips page with an error, not the sign-in failed page', async () => {
-    const { env, admin } = await clipSetup();
+test('a clip connect from a link is refused when an account was connected meanwhile (which deletes the link), and the new tokens are revoked', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: { ...CLIP_TOKEN, access_token: 'second-access-token' } } } });
+    const revokes = mockRevokes();
+    const { oauthCookie, state } = await beginClipFromLink(env, owner);
+    await saveClipAccount(env, {
+        twitchUserId: '77', displayName: 'First', accessToken: 'first-access-token', refreshToken: 'first-refresh-token', expiresAt: Date.now() + 3600 * 1000,
+    });
+    const response = await callback(env, 'twitch', { state, cookie: oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'The Twitch account was not connected. The connect link has expired or was used.');
+    expect((await getClipAccount(env.DB)).twitchUserId).toBe('77');
+    expect(revokes.tokens()).toEqual(['second-access-token', 'clip-refresh-token']);
+});
+
+test('a clip connect from a link works end to end: the cookie state matches the bound link, and the link is gone afterwards', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const token = await createClipConnectLink(env.DB, owner.user.id);
+    const { response } = await get(env, `/clip-connect/${token}`);
+    const location = new URL(response.headers.get('Location'));
+    expect(location.searchParams.get('force_verify')).toBe('true');
+    expect(location.searchParams.get('scope')).toBe('clips:edit');
+    const oauthCookie = response.headers.getSetCookie()[0].split(';')[0];
+    const saved = readSaved(oauthCookie);
+    expect(saved.clip).toEqual({ fromLink: true });
+    expect(saved.state).toBe(location.searchParams.get('state'));
+    expect(await connectLinkRows(env.DB)).toEqual([expect.objectContaining({ state_hash: await sha256Hex(saved.state), user_id: owner.user.id })]);
+
+    const done = await callback(env, 'twitch', { state: saved.state, cookie: oauthCookie });
+    expect(done.headers.get('Location')).toBe('/');
+    expect((await getClipAccount(env.DB)).displayName).toBe('Night');
+    expect(await connectLinkRows(env.DB)).toEqual([]);
+
+    const again = await get(env, `/clip-connect/${token}`);
+    expect(again.response.status).toBe(400);
+});
+
+test('a clip connect from a link is refused when the bound link expired, and the new tokens are revoked', async () => {
+    const { env, owner } = await clipSetup();
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const revokes = mockRevokes();
+    const { oauthCookie, state } = await beginClipFromLink(env, owner);
+    await expireConnectLinks(env.DB);
+    const response = await callback(env, 'twitch', { state, cookie: oauthCookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'The Twitch account was not connected. The connect link has expired or was used.');
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
+});
+
+test('a forged cookie that claims a connect link, with a state that no link holds, is refused, and the new tokens are revoked', async () => {
+    const { env, owner } = await clipSetup();
+    // A real link exists, but it is not bound to the state of the forged cookie.
+    await createClipConnectLink(env.DB, owner.user.id);
+    mockProviders({ twitch: { token: { json: CLIP_TOKEN } } });
+    const revokes = mockRevokes();
+    const { state } = await begin(env, 'twitch');
+    const forged = { provider: 'twitch', state, codeVerifier: 'v', invite: null, link: null, clip: { fromLink: true } };
+    const cookie = `__Host-oauth=${encodeURIComponent(JSON.stringify(forged))}`;
+    const response = await callback(env, 'twitch', { state, cookie });
+    await expectErrorRedirect(env, '', { response }, '/', 'The Twitch account was not connected. The connect link has expired or was used.');
+    expect(await count(env, 'clip_account')).toBe(0);
+    expect(await count(env, 'clip_connect_links')).toBe(1);
+    expect(revokes.tokens()).toEqual(['clip-access-token', 'clip-refresh-token']);
+});
+
+test('cancelling at Twitch goes back to the Clips account page with an error, not the sign-in failed page', async () => {
+    const { env, owner } = await clipSetup();
     const { calls } = mockProviders();
     const errors = errorCalls();
-    const { oauthCookie, state } = await beginClip(env, admin.cookie);
+    const { oauthCookie, state } = await beginClip(env, owner.cookie);
     const response = await callbackAt(
         env,
         `/callback/twitch?error=access_denied&error_description=The+user+denied&code=the-auth-code&state=${state}`,
-        `${oauthCookie}; ${admin.cookie}`
+        `${oauthCookie}; ${owner.cookie}`
     );
     expect(response.headers.getSetCookie().some((c) => c.startsWith('__Host-oauth=;') && c.includes('Max-Age=0'))).toBe(true);
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
     expect(calls.length).toBe(0);
     const logged = JSON.stringify(errors.mock.calls);
     expect(logged).not.toContain('the-auth-code');
     expect(logged).not.toContain('twitch-client-secret');
 });
 
-test('a failed code exchange in a clip connect goes back to the Clips page with an error', async () => {
-    const { env, admin } = await clipSetup();
+test('a failed code exchange in a clip connect goes back to the Clips account page with an error', async () => {
+    const { env, owner } = await clipSetup();
     mockProviders({ twitch: { token: { status: 400, json: { error: 'invalid_grant' } } } });
     errorCalls();
-    const { oauthCookie, state } = await beginClip(env, admin.cookie);
-    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${admin.cookie}` });
-    await expectErrorRedirect(env, admin.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
-    expect((await getClipSettings(env.DB, 'main')).account).toBe(null);
+    const { oauthCookie, state } = await beginClip(env, owner.cookie);
+    const response = await callback(env, 'twitch', { state, cookie: `${oauthCookie}; ${owner.cookie}` });
+    await expectErrorRedirect(env, owner.cookie, { response }, CLIP_PATH, 'Twitch did not connect the account.');
+    expect(await getClipAccount(env.DB)).toBe(null);
 });
 
 test('a login cookie with a wrong clip field fails like any bad cookie', async () => {
@@ -1020,11 +1105,16 @@ test('a login cookie with a wrong clip field fails like any bad cookie', async (
     const { state } = await begin(env, 'twitch');
     const base = { provider: 'twitch', state, codeVerifier: 'v', invite: null };
     const shapes = [
-        { ...base, link: null, clip: { communityId: 'main', userId: 1, addLogin: 'yes' } },
-        { ...base, link: null, clip: { communityId: '../x', userId: 1, addLogin: false } },
-        { ...base, link: null, clip: { communityId: 'main', userId: 1.5, addLogin: false } },
+        { ...base, link: null, clip: { userId: 'one' } },
+        { ...base, link: null, clip: { userId: 1.5 } },
+        { ...base, link: null, clip: {} },
         { ...base, link: null, clip: 'main' },
-        { ...base, link: 1, clip: { communityId: 'main', userId: 1, addLogin: false } },
+        { ...base, link: null, clip: { userId: 1, fromLink: 'yes' } },
+        { ...base, link: null, clip: { userId: 1, fromLink: null } },
+        { ...base, link: null, clip: { userId: 1 } },
+        { ...base, link: null, clip: { fromLink: false } },
+        { ...base, link: null, clip: { userId: 1, fromLink: true } },
+        { ...base, link: 1, clip: { userId: 1 } },
     ];
     for (const shape of shapes) {
         const cookie = `__Host-oauth=${encodeURIComponent(JSON.stringify(shape))}`;
@@ -1037,7 +1127,7 @@ test('a clip target in a login cookie for a provider other than Twitch fails', a
     mockProviders();
     errorCalls();
     const { state } = await begin(env, 'discord');
-    const saved = { provider: 'discord', state, codeVerifier: 'v', invite: null, link: null, clip: { communityId: 'main', userId: 1, addLogin: false } };
+    const saved = { provider: 'discord', state, codeVerifier: 'v', invite: null, link: null, clip: { userId: 1 } };
     const cookie = `__Host-oauth=${encodeURIComponent(JSON.stringify(saved))}`;
     await assertSignInFailed(await callback(env, 'discord', { state, cookie }), env);
 });

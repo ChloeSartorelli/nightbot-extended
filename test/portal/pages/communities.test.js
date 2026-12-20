@@ -3,7 +3,7 @@ import { count, expectFieldError, flashHtml, followRedirect, get, inputTag, make
 import { createCommunity, secretFrom, secretHash } from '../../helpers/communities.js';
 import { network } from '../../network.js';
 import { twitchRevokeHandler } from '../../helpers/provider-api.js';
-import { saveClipAccount } from '../../../src/features/clip/store.js';
+import { recordClip, saveClipAccount, saveClipSettings } from '../../../src/features/clip/store.js';
 
 async function ownerEnv() {
     const env = makePortalEnv();
@@ -249,36 +249,21 @@ describe('deleting', () => {
         expect(await count(env, 'communities')).toBe(0);
     });
 
-    test('revokes the clip tokens of the community before it is removed', async () => {
+    test('does not revoke or remove the site clip account, and deletes the clips and settings of the community', async () => {
         const { env, cookie } = await ownerEnv();
         await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', { twitchUserId: '9', displayName: 'C', accessToken: 'clip-access', refreshToken: 'clip-refresh', expiresAt: Date.now() + 3600_000 });
+        await saveClipAccount(env, { twitchUserId: '9', displayName: 'C', accessToken: 'clip-access', refreshToken: 'clip-refresh', expiresAt: Date.now() + 3600_000 });
+        await recordClip(env.DB, 'main', { clipId: 'abc', editUrl: null, title: null, requestedBy: null, twitchUserId: '9' });
+        await saveClipSettings(env.DB, 'main', { duration: '10', viewerTitles: true });
         const calls = [];
         network.use(twitchRevokeHandler({}, calls));
         const { response } = await post(env, '/communities/main/delete', { cookie, form: { confirm: 'Name of main' } });
         expect(response.status).toBe(303);
-        expect(calls.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['clip-access', 'clip-refresh']);
-        expect(await count(env, 'communities')).toBe(0);
-    });
-
-    test('does not revoke anything when the name is wrong', async () => {
-        const { env, cookie } = await ownerEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', { twitchUserId: '9', displayName: 'C', accessToken: 'clip-access', refreshToken: 'clip-refresh', expiresAt: Date.now() + 3600_000 });
-        const calls = [];
-        network.use(twitchRevokeHandler({}, calls));
-        await post(env, '/communities/main/delete', { cookie, form: { confirm: 'wrong' } });
         expect(calls).toHaveLength(0);
-        expect(await count(env, 'communities')).toBe(1);
-    });
-
-    test('still removes the community when the revoke fails', async () => {
-        const { env, cookie } = await ownerEnv();
-        await createCommunity(env.DB, 'main');
-        await saveClipAccount(env, 'main', { twitchUserId: '9', displayName: 'C', accessToken: 'clip-access', refreshToken: 'clip-refresh', expiresAt: Date.now() + 3600_000 });
-        network.use(twitchRevokeHandler({ status: 500 }));
-        await post(env, '/communities/main/delete', { cookie, form: { confirm: 'Name of main' } });
         expect(await count(env, 'communities')).toBe(0);
+        expect(await count(env, 'clips')).toBe(0);
+        expect(await count(env, 'clip_settings')).toBe(0);
+        expect(await count(env, 'clip_account')).toBe(1);
     });
 
     test('with the name typed in with extra spaces removes the community', async () => {

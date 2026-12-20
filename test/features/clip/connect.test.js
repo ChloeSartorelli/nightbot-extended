@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { network } from '../../network.js';
-import { revokeGrantedTokens } from '../../../src/features/clip/connect.js';
+import { finishClipConnect, revokeGrantedTokens } from '../../../src/features/clip/connect.js';
 import { twitchRevokeHandler, twitchTokenHandler } from '../../helpers/provider-api.js';
 import { makePortalEnv } from '../../helpers/portal.js';
 
@@ -55,5 +55,16 @@ describe('revokeGrantedTokens', () => {
         network.use(twitchRevokeHandler({}, revokes));
         await revokeGrantedTokens(makePortalEnv(), { access_token: '', refresh_token: '' });
         expect(revokes.length).toBe(0);
+    });
+});
+
+describe('finishClipConnect', () => {
+    test('revokes the new tokens, and does not hide the error, when something fails unexpectedly', async () => {
+        const revokes = [];
+        network.use(twitchRevokeHandler({}, revokes));
+        const context = { env: makePortalEnv(), get() { throw new Error('boom'); } };
+        await expect(finishClipConnect(context, { access_token: 'the-access', refresh_token: 'the-refresh' }, { id: '1', displayName: 'N' }, { userId: 1 }))
+            .rejects.toThrow('boom');
+        expect(revokes.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['the-access', 'the-refresh']);
     });
 });

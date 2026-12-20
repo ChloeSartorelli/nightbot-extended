@@ -1,35 +1,17 @@
-// The end of the flow that connects a Twitch account for clips. src/portal/auth/routes.jsx starts the
+// The end of the flow that connects the site's Twitch account for clips. src/portal/auth/routes.jsx starts the
 // flow and calls finishClipConnect() from the Twitch callback. Never log tokens.
 import { getProvider } from '../../portal/auth/providers.js';
 import { can } from '../../portal/permissions.js';
 import { redirectWithError, setFlash } from '../../portal/flash.js';
-import { getCommunity } from '../../portal/store/communities.js';
-import { addLogin, findLogin, touchLogin } from '../../portal/store/users.js';
-import { isFeatureEnabled } from '../settings.js';
 import { logFailure } from '../../log.js';
-import { CLIP_FEATURE_ID } from './index.js';
-import { saveClipAccount } from './store.js';
+import { loadAccess } from '../../portal/store/users.js';
+import { claimClipConnectLink, saveClipAccount } from './store.js';
 import { isUsableToken, revokeTokens, storedTokensFrom } from './twitch.js';
 
 export const CLIP_SCOPE = 'clips:edit';
 
-export const clipUrl = (communityId) => `/c/${communityId}/clip`;
+export const CLIP_ACCOUNT_URL = '/clip-account';
 export const ALREADY_CONNECTED_MESSAGE = 'A Twitch account is already connected. Remove it first.';
-
-// Adds the Twitch account as a login of the user. Returns true if the login is this user's after the call,
-// or false if it belongs to another user (nothing changes then).
-async function addTwitchLogin(db, userId, profile) {
-    const existing = await findLogin(db, 'twitch', profile.id);
-    if (existing === null) {
-        await addLogin(db, userId, 'twitch', profile);
-        return true;
-    }
-    if (existing.userId !== userId) {
-        return false;
-    }
-    await touchLogin(db, 'twitch', profile.id, profile.displayName);
-    return true;
-}
 
 // Revokes the tokens that Twitch just gave, best effort. Never throws. Treats a token that is not usable as missing.
 // Used when the connect is refused, so that Twitch does not keep a grant that nothing uses.
@@ -43,46 +25,68 @@ export async function revokeGrantedTokens(env, tokens) {
     await revokeTokens(provider, { accessToken, refreshToken });
 }
 
-// Returns a redirect if the person can no longer do this, or null. The user, the permission,
-// and the feature can change while the person is at Twitch.
-async function refuseIfNotAllowed(c, saved) {
-    const db = c.env.DB;
+// Returns where to send the person after a connect. A person who opened a connect link has no portal session,
+// so the home page is the only page that works for them. `saved` is the `clip` field of the login cookie.
+export function clipConnectReturnUrl(saved) {
+    return saved.fromLink === true ? '/' : CLIP_ACCOUNT_URL;
+}
+
+// Returns a redirect if the person can no longer do this, or null. The user and the permission
+// can change while the person is at Twitch. `saved` is the `clip` field of the login cookie, and `state` is the OAuth state.
+async function refuseIfNotAllowed(c, saved, state) {
+    return saved.fromLink === true ? refuseLinkFlow(c, state) : refuseSessionFlow(c, saved);
+}
+
+// A person who opened a connect link has no session. The user who made the link comes from the database, where the
+// link is bound to the OAuth state. The cookie could be forged, so it has no say.
+async function refuseLinkFlow(c, state) {
+    const userId = await claimClipConnectLink(c.env.DB, state);
+    if (userId === null) {
+        return redirectWithError(c, '/', 'The Twitch account was not connected. The connect link has expired or was used.');
+    }
+    if (can(await loadAccess(c.env.DB, userId), 'manageClipAccount')) {
+        return null;
+    }
+    return redirectWithError(c, '/', NOT_ALLOWED_MESSAGE);
+}
+
+function refuseSessionFlow(c, saved) {
     const user = c.get('user');
     const access = c.get('access');
-    const communityId = saved.communityId;
-
-    const community = user ? await getCommunity(db, communityId) : null;
-    const canOpen = community !== null && access !== null && can(access, 'editCommunity', { communityId });
-    const allowed = canOpen
-        && user.id === saved.userId
-        && can(access, 'manageFeatures', { communityId })
-        && await isFeatureEnabled(db, communityId, CLIP_FEATURE_ID);
-    if (allowed) {
+    const canManage = user && access !== null && can(access, 'manageClipAccount');
+    if (canManage && user.id === saved.userId) {
         return null;
     }
-    return redirectWithError(c, canOpen ? `/c/${communityId}` : '/', 'The Twitch account was not connected. Your access or the Clips setting changed while you were at Twitch.');
+    return redirectWithError(c, canManage ? CLIP_ACCOUNT_URL : '/', NOT_ALLOWED_MESSAGE);
 }
 
+const NOT_ALLOWED_MESSAGE = 'The Twitch account was not connected. Your access changed while you were at Twitch.';
 const NOT_GRANTED_MESSAGE = 'Twitch did not give permission to make clips. Try again.';
+const UNUSABLE_ANSWER_MESSAGE = 'Twitch sent an answer that could not be used, so the account was not connected. Try again.';
 
-// Turns the token answer of Twitch into the tokens to store (see storedTokensFrom()). Returns null if the
-// answer is not usable, or if Twitch did not give the clips:edit permission.
+// Turns the token answer of Twitch into the tokens to store (see storedTokensFrom()). Returns { grant }, or
+// { message } with the error to show if the answer is not usable or Twitch did not give the clips:edit permission.
 function readGrant(tokens) {
-    const scopes = typeof tokens.scope === 'string' ? tokens.scope.split(' ') : [];
+    let stored;
     try {
-        const stored = storedTokensFrom(tokens);
-        return scopes.includes(CLIP_SCOPE) ? stored : null;
-    } catch {
-        return null;
+        stored = storedTokensFrom(tokens);
+    } catch (error) {
+        logFailure('Clip token answer not usable', error);
+        return { message: UNUSABLE_ANSWER_MESSAGE };
     }
+    const scopes = typeof tokens.scope === 'string' ? tokens.scope.split(' ') : [];
+    if (!scopes.includes(CLIP_SCOPE)) {
+        return { message: NOT_GRANTED_MESSAGE };
+    }
+    return { grant: stored };
 }
 
-// Runs after Twitch has given the tokens. `saved` is { communityId, userId, addLogin } from the
-// login cookie. Returns a redirect. If the connect is refused or fails, the new tokens are revoked.
-export async function finishClipConnect(c, tokens, profile, saved) {
+// Runs after Twitch has given the tokens. `saved` is { userId, fromLink } (`userId` only
+// for a session flow) from the login cookie, and `state` is the OAuth state. Returns a redirect. If the connect is refused or fails, the new tokens are revoked.
+export async function finishClipConnect(c, tokens, profile, saved, state) {
     let result;
     try {
-        result = await connectAccount(c, tokens, profile, saved);
+        result = await connectAccount(c, tokens, profile, saved, state);
     } catch (error) {
         // An unexpected error must not leave a grant that nothing uses.
         await revokeGrantedTokens(c.env, tokens);
@@ -95,53 +99,36 @@ export async function finishClipConnect(c, tokens, profile, saved) {
 }
 
 // Returns { redirect, isSaved }. `isSaved` is true only if the account is now connected.
-async function connectAccount(c, tokens, profile, saved) {
-    const communityId = saved.communityId;
+async function connectAccount(c, tokens, profile, saved, state) {
     const refuse = (redirect) => ({ redirect, isSaved: false });
+    const returnUrl = clipConnectReturnUrl(saved);
 
-    // Check access first. A person who lost access must not be sent to the Clips page.
-    const refusal = await refuseIfNotAllowed(c, saved);
+    // Check access first. A person who lost access must not be sent to the Clips account page.
+    const refusal = await refuseIfNotAllowed(c, saved, state);
     if (refusal) {
         return refuse(refusal);
     }
-    const grant = readGrant(tokens);
-    if (grant === null) {
-        return refuse(redirectWithError(c, clipUrl(communityId), NOT_GRANTED_MESSAGE));
+    const { grant, message } = readGrant(tokens);
+    if (!grant) {
+        return refuse(redirectWithError(c, returnUrl, message));
     }
 
     // Save the account. It is refused if another account was connected in the meantime.
     let isSaved;
     try {
-        isSaved = await saveClipAccount(c.env, communityId, {
+        isSaved = await saveClipAccount(c.env, {
             twitchUserId: profile.id,
             displayName: profile.displayName,
             ...grant,
         });
     } catch (error) {
         logFailure('Clip account save failed', error);
-        return refuse(redirectWithError(c, clipUrl(communityId), 'The Twitch account was not connected, because of an error. Try again.'));
+        return refuse(redirectWithError(c, returnUrl, 'The Twitch account was not connected, because of an error. Try again.'));
     }
     if (!isSaved) {
-        return refuse(redirectWithError(c, clipUrl(communityId), ALREADY_CONNECTED_MESSAGE));
+        return refuse(redirectWithError(c, returnUrl, ALREADY_CONNECTED_MESSAGE));
     }
 
-    // Add the account as a login if the person asked for it. The account stays connected if this fails.
-    let message = `Connected as ${profile.displayName}.`;
-    if (saved.addLogin) {
-        message += await loginMessage(c, profile);
-    }
-    setFlash(c, 'success', message);
-    return { redirect: c.redirect(clipUrl(communityId), 303), isSaved: true };
-}
-
-// Adds the login and returns the sentence for the success message.
-async function loginMessage(c, profile) {
-    try {
-        return await addTwitchLogin(c.env.DB, c.get('user').id, profile)
-            ? ' You can now sign in with this Twitch account.'
-            : ' This Twitch account is already a login of another portal user, so it was not added to your account.';
-    } catch (error) {
-        logFailure('Twitch login add failed', error);
-        return ' The login was not added to your account because of an error.';
-    }
+    setFlash(c, 'success', `Connected as ${profile.displayName}.`);
+    return { redirect: c.redirect(returnUrl, 303), isSaved: true };
 }

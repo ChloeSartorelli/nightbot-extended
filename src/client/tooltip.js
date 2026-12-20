@@ -1,4 +1,4 @@
-// Tooltips for name chips and greyed buttons, following the WAI-ARIA tooltip pattern. The server renders each one
+// Tooltips for name chips, following the WAI-ARIA tooltip pattern. The server renders each one
 // as a button with aria-describedby, followed by a popover element with role="tooltip"
 // (see tooltipButton() in src/portal/pages/tooltip.jsx). This script shows and hides that popover.
 // It uses event delegation, so it works on every page.
@@ -10,7 +10,7 @@
 // Hover needs a script anyway, because popover="hint" and interestfor are not Baseline.
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 
-const CHIP_SELECTOR = 'button.chip[aria-describedby], button.tip-button[aria-describedby]';
+const CHIP_SELECTOR = 'button.chip[aria-describedby]';
 const HIDE_DELAY_MS = 100;
 
 // The chip whose tooltip is open: { chip, tip, stopUpdate }. Only one is open at a time.

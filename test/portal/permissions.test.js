@@ -59,10 +59,10 @@ const cases = [
     [editorOfA, 'editor of a', 'setTwitchChannel', { communityId: 'a' }, false],
     [nobody, 'nobody', 'setTwitchChannel', { communityId: 'a' }, false],
 
-    [owner, 'owner', 'makeEncryptionKey', undefined, true],
-    [adminOfA, 'admin of a', 'makeEncryptionKey', undefined, false],
-    [editorOfA, 'editor of a', 'makeEncryptionKey', undefined, false],
-    [nobody, 'nobody', 'makeEncryptionKey', undefined, false],
+    [owner, 'owner', 'manageClipAccount', undefined, true],
+    [adminOfA, 'admin of a', 'manageClipAccount', undefined, false],
+    [editorOfA, 'editor of a', 'manageClipAccount', undefined, false],
+    [nobody, 'nobody', 'manageClipAccount', undefined, false],
 
     [owner, 'owner', 'invite', { role: 'owner', communityId: null }, true],
     [owner, 'owner', 'invite', { role: 'admin', communityId: 'a' }, true],

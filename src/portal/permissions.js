@@ -1,5 +1,5 @@
 // The permission rules are defined here, in RULES. They decide access to communities, people,
-// owners, users, and feature settings. A user's own account and accepting an invite do not use them.
+// owners, users, the clips account, and feature settings. A user's own account and accepting an invite do not use them.
 // - A route uses requirePermission() when the rule does not depend on form data. Other
 //   handlers call can() before they read or change anything.
 // - The portal checks `editCommunity` before it runs any route under /c/:community, including
@@ -35,8 +35,8 @@ const RULES = {
     // Set the Twitch channel of a community.
     setTwitchChannel: (access) => access.isOwner,
 
-    // Show the button that makes a TOKEN_ENCRYPTION_KEY.
-    makeEncryptionKey: (access) => access.isOwner,
+    // Connect and remove the site's Twitch account for clips. Also shows the button that makes a TOKEN_ENCRYPTION_KEY.
+    manageClipAccount: (access) => access.isOwner,
 
     // See a community's people and pending invites. { communityId }
     viewPeople: (access, { communityId }) => access.isOwner || access.roles.get(communityId) === 'admin',

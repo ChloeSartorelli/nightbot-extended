@@ -1,19 +1,11 @@
 import { describe, expect, test, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { network } from '../../network.js';
-import { count, expectFieldError, expectErrorRedirect, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { expectFieldError, flashHtml, followRedirect, get, inputTag, makePortalEnv, post, signIn } from '../../helpers/portal.js';
+import { clipAccountRow } from '../../helpers/clip.js';
 import { createCommunity, enableFeature } from '../../helpers/communities.js';
-import { addLoginRow } from '../../helpers/users.js';
-import { CLIPS_URL, REVOKE_URL, twitchGetClipsHandler, twitchRevokeHandler } from '../../helpers/provider-api.js';
-import { getClipSettings, recordClip, saveClipAccount, saveClipSettings, setClipProblem } from '../../../src/features/clip/store.js';
-
-// A request that comes from a link on the portal itself.
-const FROM_PORTAL = { 'Sec-Fetch-Site': 'same-origin' };
-
-async function setProblem(env, problem) {
-    const { token_ciphertext } = await env.DB.prepare('SELECT token_ciphertext FROM clip_settings').first();
-    await setClipProblem(env.DB, 'main', problem, token_ciphertext);
-}
+import { CLIPS_URL, twitchGetClipsHandler } from '../../helpers/provider-api.js';
+import { getClipSettings, recordClip, saveClipAccount, saveClipSettings, setClipForbidden, setClipTokenBroken } from '../../../src/features/clip/store.js';
 
 const BASE = '/c/main/clip';
 const LENGTH_FIELD = { inputId: 'clip-length', label: 'Clip length in seconds (5 to 60)' };
@@ -27,7 +19,7 @@ async function setup({ connect = true, channel = true, env: overrides } = {}) {
         await env.DB.prepare("UPDATE communities SET twitch_channel_id = '555', twitch_channel_name = 'Chan' WHERE id = 'main'").run();
     }
     if (connect) {
-        await saveClipAccount(env, 'main', {
+        await saveClipAccount(env, {
             twitchUserId: '99',
             displayName: 'Clipper',
             accessToken: 'the-access-token',
@@ -43,6 +35,10 @@ async function setup({ connect = true, channel = true, env: overrides } = {}) {
 
 function quietErrors() {
     return vi.spyOn(console, 'error').mockImplementation(() => {});
+}
+
+async function markBroken(env) {
+    await setClipTokenBroken(env.DB, (await clipAccountRow(env.DB)).token_ciphertext);
 }
 
 const twitchClip = (overrides = {}) => ({
@@ -65,9 +61,8 @@ function mockClips(clips, calls = []) {
 
 // Saves a clip for the account that is connected now.
 async function addClip(env, clipId, extra = {}) {
-    const { token_ciphertext } = await env.DB.prepare("SELECT token_ciphertext FROM clip_settings WHERE community_id = 'main'").first();
     await recordClip(env.DB, 'main', {
-        ciphertext: token_ciphertext,
+        twitchUserId: '99',
         clipId,
         editUrl: `https://clips.twitch.tv/${clipId}/edit`,
         title: 'Stored title',
@@ -95,16 +90,19 @@ describe('access', () => {
         expect(out.response.headers.get('Location')).toBe('/');
     });
 
-    test('editors get 403 on every action', async () => {
+    test('editors get 403 on the settings action', async () => {
         const { env, editor } = await setup();
-        for (const path of ['/connect', '/connect-and-login']) {
-            expect((await get(env, `${BASE}${path}`, { cookie: editor.cookie, headers: FROM_PORTAL })).response.status, path).toBe(403);
-        }
-        for (const path of ['/settings', '/remove']) {
-            expect((await post(env, `${BASE}${path}`, { cookie: editor.cookie, form: { duration: '20' } })).response.status, path).toBe(403);
-        }
-        expect((await getClipSettings(env.DB, 'main')).account).not.toBe(null);
+        expect((await post(env, `${BASE}/settings`, { cookie: editor.cookie, form: { duration: '20' } })).response.status).toBe(403);
         expect((await getClipSettings(env.DB, 'main')).duration).toBe(30);
+    });
+
+    test('the community page has no connect or remove routes', async () => {
+        const { env, owner } = await setup({ connect: false });
+        for (const path of ['/connect', '/connect-and-login']) {
+            expect((await get(env, `${BASE}${path}`, { cookie: owner.cookie, headers: { 'Sec-Fetch-Site': 'same-origin' } })).response.status, path).toBe(404);
+        }
+        expect((await post(env, `${BASE}/remove`, { cookie: owner.cookie })).response.status).toBe(404);
+        expect(await clipAccountRow(env.DB)).toBeNull();
     });
 });
 
@@ -119,6 +117,7 @@ describe('the page', () => {
         expect(body).toContain('Clips are 30 seconds long.');
         expect(body).toContain('Viewers can set the clip title.');
         expect(body).not.toContain('Connect with Twitch');
+        expect(body).not.toContain('Remove account');
         expect(body).not.toContain('name="duration"');
     });
 
@@ -131,38 +130,37 @@ describe('the page', () => {
         expect(forAdmin.body).not.toContain('href="/c/main/channel"');
     });
 
-    test('with no account, the page says so and does not show the clip list', async () => {
-        const { env, editor, admin } = await setup({ connect: false });
-        const forEditor = await get(env, BASE, { cookie: editor.cookie });
-        expect(forEditor.body).toContain('No Twitch account is connected for clips.');
-        expect(forEditor.body).not.toContain('Recent clips');
-        const forAdmin = await get(env, BASE, { cookie: admin.cookie });
-        expect(forAdmin.body).toContain('Connect with Twitch');
-        expect(forAdmin.body).not.toContain('Remove account');
+    test('with no account, an owner gets a link to the Clips account page, and others are told to ask a system owner', async () => {
+        const { env, editor, admin, owner } = await setup({ connect: false });
+        for (const who of [editor, admin]) {
+            const { body } = await get(env, BASE, { cookie: who.cookie });
+            expect(body).toContain('No Twitch account is connected for clips. A system owner must connect one.');
+            expect(body).not.toContain('Recent clips');
+            expect(body).not.toContain('href="/clip-account"');
+        }
+        const forOwner = await get(env, BASE, { cookie: owner.cookie });
+        expect(forOwner.body).toContain('No Twitch account is connected for clips. Connect one on the <a href="/clip-account">Clips account page</a>.');
+        expect(forOwner.body).not.toContain('Recent clips');
     });
 
-    test('an admin with an account connected sees only Remove', async () => {
-        const { env, admin } = await setup();
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain('action="/c/main/clip/remove"');
-        expect(body).toContain('>Remove account</button>');
-        expect(body).not.toContain('/clip/connect');
-        expect(body).not.toContain('Connect');
-        expect(body).not.toContain('Change');
-        expect(body).not.toContain('add as my login');
+    test('with an account, only an owner gets a link to the Clips account page, and nobody gets account buttons', async () => {
+        const { env, editor, admin, owner } = await setup();
+        for (const who of [editor, admin]) {
+            const { body } = await get(env, BASE, { cookie: who.cookie });
+            expect(body).not.toContain('href="/clip-account"');
+            expect(body).not.toContain('Remove');
+            expect(body).not.toContain('Connect');
+        }
+        const forOwner = await get(env, BASE, { cookie: owner.cookie });
+        expect(forOwner.body).toContain('<a href="/clip-account">Clips account page</a>');
+        expect(forOwner.body).not.toContain('Remove account');
     });
 
-    test('without an account an admin sees both connect links, and the login warning that the second link points to', async () => {
-        const { env, admin } = await setup({ connect: false });
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain('<a class="button" href="/c/main/clip/connect" hx-boost="false">Connect with Twitch</a>');
-        expect(body).toContain('href="/c/main/clip/connect-and-login" hx-boost="false" aria-describedby="add-login-warning"');
-        expect(body).toContain('>Connect and add as my login</a>');
-        expect(body).toContain('<p class="muted" id="add-login-warning">');
-        expect(body).toContain('That Twitch account can then sign in to this portal as you. Use it only for an account that you control.');
-        expect(body.indexOf('id="add-login-warning"')).toBeLessThan(body.indexOf('href="/c/main/clip/connect-and-login"'));
-        expect(body).toContain('To use another account, sign out of twitch.tv first.');
-        expect(body).not.toContain('Remove account');
+    test('shows the clip account of the site in every community', async () => {
+        const { env, owner } = await setup();
+        await enableFeature(env.DB, 'other', 'clip');
+        const { body } = await get(env, '/c/other/clip', { cookie: owner.cookie });
+        expect(body).toContain('Clips are made by the Twitch account <strong>Clipper</strong>.');
     });
 
     test('the length input shows the range', async () => {
@@ -170,155 +168,41 @@ describe('the page', () => {
         expect((await get(env, BASE, { cookie: admin.cookie })).body).toContain('Clip length in seconds (5 to 60)');
     });
 
-    test.each([
-        ['the encryption key', { TOKEN_ENCRYPTION_KEY: undefined }],
-        ['the Twitch app', { TWITCH_CLIENT_SECRET: undefined }],
-    ])('without %s, managers see the setup message and no buttons', async (name, overrides) => {
-        const { env, admin } = await setup({ connect: false, env: overrides });
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain('A system owner must finish the setup first, including TOKEN_ENCRYPTION_KEY (setup step g).');
-        expect(body).not.toContain('/clip/connect');
-    });
-
-    describe('the key maker', () => {
-        const SETUP = 'A system owner must finish the setup first, including TOKEN_ENCRYPTION_KEY (setup step g).';
-
-        test('a system owner without the key sees the key maker', async () => {
-            const { env, owner } = await setup({ connect: false, env: { TOKEN_ENCRYPTION_KEY: undefined } });
-            const { body } = await get(env, BASE, { cookie: owner.cookie });
-            expect(body).toContain(SETUP);
-            expect(body).toMatch(/<button[^>]*data-make-key[^>]*hidden/);
-            expect(body).toMatch(/<div[^>]*data-key-result[^>]*hidden/);
-            expect(body).toContain('openssl rand -base64 32');
-        });
-
-        test('an admin who is not a system owner does not see the key maker', async () => {
-            const { env, admin } = await setup({ connect: false, env: { TOKEN_ENCRYPTION_KEY: undefined } });
-            const { body } = await get(env, BASE, { cookie: admin.cookie });
-            expect(body).toContain(SETUP);
-            expect(body).not.toContain('data-make-key');
-            expect(body).not.toContain('openssl rand');
-        });
-
-        test('a system owner does not see it when only the Twitch app is missing', async () => {
-            const { env, owner } = await setup({ connect: false, env: { TWITCH_CLIENT_SECRET: undefined } });
-            const { body } = await get(env, BASE, { cookie: owner.cookie });
-            expect(body).toContain(SETUP);
-            expect(body).not.toContain('data-make-key');
-        });
-    });
-
-    test('shows a warning for each problem, and none without one', async () => {
+    test('shows no banner without a problem', async () => {
         const { env, editor } = await setup();
         expect((await get(env, BASE, { cookie: editor.cookie })).body).not.toContain('class="banner"');
-        await setProblem(env, 'token');
-        expect((await get(env, BASE, { cookie: editor.cookie })).body).toContain('<p class="banner">The Twitch account for clips must be connected again. Until then, !clip does not work. Remove the account, then connect it again.</p>');
-        await setProblem(env, 'forbidden');
-        expect((await get(env, BASE, { cookie: editor.cookie })).body).toContain("<p class=\"banner\">Twitch refused the last clip. The channel may have turned clips off or limited them to followers or subscribers, or the connected account may be banned or timed out in the channel. Check the channel&#39;s clip settings on Twitch and the account&#39;s status in the channel, or remove the account and connect a different one.</p>");
     });
-});
 
-describe('connecting', () => {
-    test('/connect and /connect-and-login start the Twitch flow for managers when no account is connected', async () => {
-        const { env, admin, owner } = await setup({ connect: false });
-        for (const who of [admin, owner]) {
-            for (const [path, addLogin] of [['/connect', false], ['/connect-and-login', true]]) {
-                const { response } = await get(env, `${BASE}${path}`, { cookie: who.cookie, headers: FROM_PORTAL });
-                expect(response.status).toBe(302);
-                const location = new URL(response.headers.get('Location'));
-                expect(location.origin + location.pathname).toBe('https://id.twitch.tv/oauth2/authorize');
-                expect(location.searchParams.get('scope')).toBe('clips:edit');
-                expect(location.searchParams.get('force_verify')).toBe('true');
-                const saved = JSON.parse(decodeURIComponent(response.headers.getSetCookie()[0].split(';')[0].split('=')[1]));
-                expect(saved.clip).toEqual({ communityId: 'main', userId: who.user.id, addLogin });
-                expect(saved.link).toBe(null);
-            }
+    test('a broken account shows a banner: owners get the link, everyone else is told to ask a system owner', async () => {
+        const { env, editor, admin, owner } = await setup();
+        await markBroken(env);
+        for (const who of [editor, admin]) {
+            const { body } = await get(env, BASE, { cookie: who.cookie });
+            expect(body).toContain('<p class="banner">The Twitch account for clips must be connected again. Until then, !clip does not work. Ask a system owner to connect it again.</p>');
         }
+        const forOwner = await get(env, BASE, { cookie: owner.cookie });
+        expect(forOwner.body).toContain('Until then, !clip does not work. Remove it, then connect it again, on the <a href="/clip-account">Clips account page</a>.</p>');
     });
 
-    test('without setup, it redirects back with an error', async () => {
-        const { env, admin } = await setup({ connect: false, env: { TOKEN_ENCRYPTION_KEY: undefined } });
-        const posted = await get(env, `${BASE}/connect`, { cookie: admin.cookie, headers: FROM_PORTAL });
-        await expectErrorRedirect(env, admin.cookie, posted, BASE, 'A system owner must finish the setup first, including TOKEN_ENCRYPTION_KEY (setup step g).');
+    test('the broken banner shows in every community', async () => {
+        const { env, owner } = await setup();
+        await markBroken(env);
+        await enableFeature(env.DB, 'other', 'clip');
+        expect((await get(env, '/c/other/clip', { cookie: owner.cookie })).body).toContain('must be connected again');
     });
 
-    test.each([['/connect'], ['/connect-and-login']])('%s is refused when an account is connected, and nothing starts', async (path) => {
-        const { env, admin } = await setup();
-        const posted = await get(env, `${BASE}${path}`, { cookie: admin.cookie, headers: FROM_PORTAL });
-        expect(posted.response.headers.getSetCookie().some((line) => line.startsWith('__Host-oauth='))).toBe(false);
-        await expectErrorRedirect(env, admin.cookie, posted, BASE, 'A Twitch account is already connected. Remove it first.');
-        expect((await getClipSettings(env.DB, 'main')).account.displayName).toBe('Clipper');
-    });
-
-    describe('where the request comes from', () => {
-        test.each([
-            ['another site', { 'Sec-Fetch-Site': 'cross-site' }],
-            ['a sibling site', { 'Sec-Fetch-Site': 'same-site' }],
-            ['an address typed in the browser', { 'Sec-Fetch-Site': 'none' }],
-            ['a different Referer without Sec-Fetch-Site', { Referer: 'https://evil.test/page' }],
-            ['the portal Origin without Sec-Fetch-Site or Referer', { Origin: 'https://admin.example.com' }],
-            ['no headers at all', {}],
-            ['a cross-site request that also claims a portal Referer', { 'Sec-Fetch-Site': 'cross-site', Referer: 'https://admin.example.com/c/main/clip' }],
-        ['a portal Referer without Sec-Fetch-Site', { Referer: 'https://admin.example.com/c/main/clip' }],
-        ])('is refused for %s', async (name, headers) => {
-            const { env, admin } = await setup({ connect: false });
-            const posted = await get(env, `${BASE}/connect`, { cookie: admin.cookie, headers });
-            expect(posted.response.headers.getSetCookie().some((line) => line.startsWith('__Host-oauth='))).toBe(false);
-            await expectErrorRedirect(env, admin.cookie, posted, BASE, 'Use the buttons on this page to connect a Twitch account.');
-        });
-
-        test('is accepted for Sec-Fetch-Site same-origin', async () => {
-            const { env, admin } = await setup({ connect: false });
-            const { response } = await get(env, `${BASE}/connect-and-login`, { cookie: admin.cookie, headers: FROM_PORTAL });
-            expect(new URL(response.headers.get('Location')).host).toBe('id.twitch.tv');
-        });
-    });
-});
-
-describe('remove', () => {
-    test('says that the login stays when the removed account is also a login of the user', async () => {
-        const { env, admin } = await setup();
-        await addLoginRow(env.DB, admin.user.id, 'twitch', '99', 'Clipper');
-        network.use(twitchRevokeHandler());
-        const posted = await post(env, `${BASE}/remove`, { cookie: admin.cookie });
-        const followed = await followRedirect(env, admin.cookie, posted);
-        expect(followed.body).toContain(flashHtml('success', 'Account and clips removed. To be sure it has no access, also disconnect the app in Twitch Connections settings. The Twitch login on your portal account stays. You can unlink it on the Account page.'));
-        expect(await count(env, 'logins', "provider_user_id = '99'")).toBe(1);
-    });
-
-    test('does not mention the login when the removed account is not a login of the user', async () => {
-        const { env, admin } = await setup();
-        await addLoginRow(env.DB, admin.user.id, 'twitch', '98', 'Someone');
-        network.use(twitchRevokeHandler());
-        const posted = await post(env, `${BASE}/remove`, { cookie: admin.cookie });
-        const followed = await followRedirect(env, admin.cookie, posted);
-        expect(followed.body).not.toContain('login on your portal account');
-    });
-
-    test('revokes the token, forgets the account, deletes the saved clips, and shows a message', async () => {
-        const { env, admin } = await setup();
-        await addClip(env, 'ClipOne');
-        const calls = [];
-        network.use(twitchRevokeHandler({}, calls));
-        const posted = await post(env, `${BASE}/remove`, { cookie: admin.cookie });
-        const followed = await followRedirect(env, admin.cookie, posted);
-        expect(followed.location).toBe(BASE);
-        expect(followed.body).toContain(flashHtml('success', 'Account and clips removed. To be sure it has no access, also disconnect the app in Twitch Connections settings.'));
-        expect(followed.body).toContain('No Twitch account is connected for clips.');
-        expect(followed.body).not.toContain('Recent clips');
-        expect(calls.map((call) => new URLSearchParams(call.body).get('token'))).toEqual(['the-access-token', 'the-refresh-token']);
-        expect(calls[0].url).toBe(REVOKE_URL);
-        expect((await getClipSettings(env.DB, 'main')).account).toBe(null);
-        expect(await count(env, 'clips', "community_id = 'main'")).toBe(0);
-    });
-
-    test('after Remove, the connect buttons show again', async () => {
-        const { env, admin } = await setup();
-        network.use(twitchRevokeHandler());
-        await post(env, `${BASE}/remove`, { cookie: admin.cookie });
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain('>Connect with Twitch</a>');
-        expect(body).not.toContain('Remove account');
+    test('a forbidden mark shows a banner in that community only, with no advice to remove the account', async () => {
+        const { env, editor, owner } = await setup();
+        await setClipForbidden(env.DB, 'main', '99');
+        await enableFeature(env.DB, 'other', 'clip');
+        for (const who of [editor, owner]) {
+            const { body } = await get(env, BASE, { cookie: who.cookie });
+            expect(body).toContain('<p class="banner">Twitch refused the last clip of this channel.');
+            expect(body).toContain('banned or timed out in the channel.');
+            expect(body).toContain('Check the channel&#39;s clip settings on Twitch and the account&#39;s status in the channel.</p>');
+            expect(body).not.toContain('remove the account');
+        }
+        expect((await get(env, '/c/other/clip', { cookie: owner.cookie })).body).not.toContain('class="banner"');
     });
 });
 
@@ -327,14 +211,13 @@ describe('while Clips is off', () => {
         await env.DB.prepare('DELETE FROM community_features').run();
     }
 
-    test('the page opens, says Clips is off, shows Remove, and hides the length input and the connect buttons', async () => {
+    test('the page opens, says Clips is off, and hides the length input', async () => {
         const { env, admin } = await setup();
         await turnOff(env);
         const { response, body } = await get(env, BASE, { cookie: admin.cookie });
         expect(response.status).toBe(200);
         expect(body).toContain('Clips is off for this community');
-        expect(body).toContain('You can still remove the Twitch account.');
-        expect(body).toContain('action="/c/main/clip/remove"');
+        expect(body).not.toContain('still remove');
         expect(body).not.toContain('name="duration"');
         expect(body).toContain('Clips are 30 seconds long.');
         expect(body).toContain('Viewers can set the clip title.');
@@ -348,40 +231,17 @@ describe('while Clips is off', () => {
         expect((await get(env, BASE, { cookie: admin.cookie })).body).toContain('Viewers cannot set the clip title.');
     });
 
-    test('with no account, an admin sees the banner without the Remove note', async () => {
-        const { env, admin } = await setup({ connect: false });
-        await turnOff(env);
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain('Clips is off for this community');
-        expect(body).not.toContain('You can still remove the Twitch account.');
-    });
-
     test('an editor sees the banner and no forms', async () => {
         const { env, editor } = await setup();
         await turnOff(env);
         const { response, body } = await get(env, BASE, { cookie: editor.cookie });
         expect(response.status).toBe(200);
         expect(body).toContain('Clips is off for this community');
-        expect(body).not.toContain('You can still remove the Twitch account.');
         expect(body).not.toContain('<form hx-disabled-elt="find button" method="post" action="/c/main/clip');
         expect(body).not.toContain('name="duration"');
-        expect(body).not.toContain('/clip/connect');
     });
 
-    test.each([
-        ['token', 'The Twitch account for clips must be connected again. Until then, !clip does not work. Remove the account. You can connect an account again after Clips is turned on.'],
-        ['forbidden', 'Twitch refused the last clip. The channel may have turned clips off or limited them to followers or subscribers, or the connected account may be banned or timed out in the channel. Remove the account. You can connect an account again after Clips is turned on.'],
-    ])('the %s problem banner does not tell people to connect an account', async (problem, text) => {
-        const { env, admin } = await setup();
-        await setProblem(env, problem);
-        await turnOff(env);
-        const { body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(body).toContain(text);
-        expect(body).not.toContain('connect it again');
-        expect(body).not.toContain('connect a different one');
-    });
-
-    test('the clip table has no Edit column, and the watch links stay', async () => {
+    test('the clip table has no Edit column or link, and the watch links stay', async () => {
         const { env, admin } = await setup();
         await addClip(env, 'ClipOne');
         await turnOff(env);
@@ -390,36 +250,15 @@ describe('while Clips is off', () => {
         expect(body).toContain('Recent clips');
         expect(body).toContain('>Watch<');
         expect(body).not.toContain('<th>Edit</th>');
-        expect(body).not.toContain('Only Clipper can edit this clip.');
-        expect(body).not.toContain('aria-disabled');
+        expect(body).not.toContain('Edit on Twitch');
+        expect(body).not.toContain('/edit"');
+        expect(body).not.toContain('Only the channel owner');
     });
 
-    test('with no account, the page shows no connect buttons', async () => {
-        const { env, admin } = await setup({ connect: false });
-        await turnOff(env);
-        const { response, body } = await get(env, BASE, { cookie: admin.cookie });
-        expect(response.status).toBe(200);
-        expect(body).not.toContain('/clip/connect');
-    });
-
-    test('Remove works, and revokes the token', async () => {
-        const { env, admin } = await setup();
-        await turnOff(env);
-        const calls = [];
-        network.use(twitchRevokeHandler({}, calls));
-        const posted = await post(env, `${BASE}/remove`, { cookie: admin.cookie });
-        expect(posted.response.status).toBe(303);
-        expect(calls).toHaveLength(2);
-        expect((await getClipSettings(env.DB, 'main')).account).toBe(null);
-    });
-
-    test('settings and connect are refused with 404', async () => {
+    test('settings is refused with 404', async () => {
         const { env, admin } = await setup({ connect: false });
         await turnOff(env);
         expect((await post(env, `${BASE}/settings`, { cookie: admin.cookie, form: { duration: '20' } })).response.status).toBe(404);
-        for (const path of ['/connect', '/connect-and-login']) {
-            expect((await get(env, `${BASE}${path}`, { cookie: admin.cookie, headers: FROM_PORTAL })).response.status, path).toBe(404);
-        }
         expect((await getClipSettings(env.DB, 'main')).duration).toBe(30);
     });
 
@@ -427,12 +266,6 @@ describe('while Clips is off', () => {
         const { env, admin } = await setup();
         await turnOff(env);
         expect((await get(env, `${BASE}/other`, { cookie: admin.cookie })).response.status).toBe(404);
-    });
-
-    test('editors still cannot remove the account', async () => {
-        const { env, editor } = await setup();
-        await turnOff(env);
-        expect((await post(env, `${BASE}/remove`, { cookie: editor.cookie })).response.status).toBe(403);
     });
 });
 
@@ -575,42 +408,58 @@ describe('recent clips', () => {
         expect(body).not.toContain('<table');
     });
 
-    test('Edit is a link for the portal user with the connected Twitch account as a login', async () => {
-        const { env, editor } = await setup();
-        await addLoginRow(env.DB, editor.user.id, 'twitch', '99', 'Clipper');
+    test('everyone who can open the page sees a plain Edit on Twitch link, with no Twitch login needed', async () => {
+        const { env, editor, admin, owner } = await setup();
         await addClip(env, 'ClipOne');
         mockClips([twitchClip()]);
-        const { body } = await get(env, BASE, { cookie: editor.cookie });
-        expect(body).toContain('<a class="button secondary small" href="https://clips.twitch.tv/ClipOne/edit">Edit');
-        expect(body).not.toContain('aria-disabled');
-        expect(body).not.toContain('can edit these clips');
-    });
-
-    test('Edit is greyed with a tooltip for everyone else, and stays focusable', async () => {
-        const { env, editor, admin } = await setup();
-        // A Twitch login for another account does not count.
-        await addLoginRow(env.DB, admin.user.id, 'twitch', '98', 'Someone');
-        await addClip(env, 'ClipOne');
-        mockClips([twitchClip()]);
-        for (const who of [editor, admin]) {
+        for (const who of [editor, admin, owner]) {
             const { body } = await get(env, BASE, { cookie: who.cookie });
-            expect(body).not.toContain('/edit"');
-            expect(body).toContain('aria-disabled="true"');
-            expect(body).not.toMatch(/ disabled[ =>]/);
-            expect(body).toMatch(/<button type="button"[^>]*aria-describedby="chip-tip-[0-9a-f]+"/);
-            expect(body).toMatch(/role="tooltip" id="chip-tip-[0-9a-f]+" class="chip-tip" popover="manual">Only Clipper can edit this clip\.</);
-            expect(body).not.toContain('can edit these clips');
+            expect(body).toContain('<th>Edit</th>');
+            expect(body).toContain('<a href="https://clips.twitch.tv/ClipOne/edit">Edit on Twitch<span class="visually-hidden"> clip Twitch title</span></a>');
+            expect(body).not.toContain('class="button secondary small"');
+            expect(body).not.toContain('aria-disabled');
+            expect(body).not.toContain('tip-button');
         }
     });
 
-    test('the connected user has no Edit link for a clip that has no edit URL', async () => {
+    test('a row with no stored edit link shows no link', async () => {
         const { env, editor } = await setup();
-        await addLoginRow(env.DB, editor.user.id, 'twitch', '99', 'Clipper');
         await addClip(env, 'ClipOne', { editUrl: null });
         mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
-        expect(body).toContain('This clip has no edit link.');
-        expect(body).not.toContain('Only Clipper');
+        expect(body).toContain('Twitch title');
+        expect(body).not.toContain('Edit on Twitch');
+        expect(body).not.toContain('This clip has no edit link.');
+        expect(body).not.toContain('aria-disabled');
+    });
+
+    test('shows who can change a clip on Twitch under the list', async () => {
+        const { env, editor } = await setup();
+        await addClip(env, 'ClipOne');
+        mockClips([twitchClip()]);
+        const { body } = await get(env, BASE, { cookie: editor.cookie });
+        expect(body).toContain('<p class="muted">Only the channel owner, its Twitch editors, and the account that made a clip can change it on Twitch.</p>');
+        expect(body.indexOf('</table>')).toBeLessThan(body.indexOf('Only the channel owner'));
+    });
+
+    test('shows no edit text when there is no clip list', async () => {
+        const { env, editor } = await setup();
+        const { body } = await get(env, BASE, { cookie: editor.cookie });
+        expect(body).not.toContain('Only the channel owner');
+    });
+
+    test('lists only the clips of this community, and does not show an edit link for a clip older than 24 hours', async () => {
+        const { env, editor } = await setup();
+        await addClip(env, 'ClipOne');
+        await addClip(env, 'OldClip');
+        await env.DB.prepare("UPDATE clips SET created_at = datetime('now', '-25 hours') WHERE clip_id = 'OldClip'").run();
+        await env.DB.prepare("INSERT INTO clips (community_id, clip_id, edit_url) VALUES ('other', 'Theirs', 'https://clips.twitch.tv/Theirs/edit')").run();
+        const calls = mockClips([twitchClip(), twitchClip({ id: 'OldClip' }), twitchClip({ id: 'Theirs' })]);
+        const { body } = await get(env, BASE, { cookie: editor.cookie });
+        expect(new URL(calls[0].url).searchParams.getAll('id')).toEqual(['ClipOne']);
+        expect(body).toContain('https://clips.twitch.tv/ClipOne/edit');
+        expect(body).not.toContain('OldClip');
+        expect(body).not.toContain('Theirs');
     });
 
     test('asks Twitch about the 100 newest clips only, in one request', async () => {
@@ -656,10 +505,10 @@ describe('recent clips', () => {
         expect(body).toContain('Clips are made by the Twitch account');
     });
 
-    test('a token that must be connected again says so, and makes no request', async () => {
+    test('a broken account says so, and makes no request', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne');
-        await setProblem(env, 'token');
+        await markBroken(env);
         const calls = mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(body).toContain('<p>The Twitch account must be connected again, so the clip list is not shown.</p>');
@@ -680,9 +529,9 @@ describe('recent clips', () => {
         const { env, editor } = await setup();
         quietErrors();
         await addClip(env, 'ClipOne');
-        await env.DB.prepare("UPDATE clip_settings SET token_ciphertext = 'garbage'").run();
+        await env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'garbage'").run();
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(body).toContain('The setup is not finished, so the clip list is not shown.');
-        expect((await getClipSettings(env.DB, 'main')).problem).toBeNull();
+        expect((await clipAccountRow(env.DB)).token_broken).toBe(0);
     });
 });

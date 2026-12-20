@@ -28,8 +28,8 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
     If a name did not change, check again the next day. See [How it works](../README.md#how-it-works) for how many logins each run checks.
 16. Check the Twitch channel tab. As a system owner, set a channel and check that the page shows its name. As an admin, check that the tab is not there. Try the same channel in a second community, and check that the portal refuses it.
 17. Check the channel name refresh. Change the display name of the channel on Twitch, and wait for the next hourly run. Check that the Twitch channel tab shows the new name. See step 15 for the schedule and the logs.
-18. Check the Clips feature. Turn Clips on, and open the Clips page. Clips uses the channel that you set in step 16.
-    1. Press "Connect with Twitch". Check that Twitch shows its approval page for the `clips:edit` permission every time, and that the page then says which account makes the clips.
+18. Check the Clips feature. As a system owner, open the Clips account page from the header. Turn Clips on in a community, and open its Clips page. Clips uses the channel that you set in step 16.
+    1. On the Clips account page, press "Connect with Twitch". Check that Twitch shows its approval page for the `clips:edit` permission every time, and that the page then says which account makes the clips. Check that the Clips page of the community says the same.
     2. While the channel is live, run `!clip My title`. Check that the reply is a clip link and does not repeat the title. Check the clip on Twitch:
        - It has the right title.
        - It covers the last seconds before `!clip`.
@@ -37,13 +37,12 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
        - Note whether Twitch shows it as a featured clip. Note it, but do not pass or fail the step on it.
     3. Turn off "Let viewers set the clip title" on the Clips page. Run `!clip My title` while the channel is live. Check that the clip on Twitch does not have that title, and that the reply is a clip link only. Turn the setting on again.
     4. While the channel is offline, run `!clip`. Check that the reply says the channel is not live.
-    5. Check that the clip shows in the list on the Clips page. Check that Edit works for the portal user who has the connected Twitch account as a login, and is greyed out for others. Hover over, tab to, or tap the greyed button to see who can edit.
-    6. Press "Remove account". Then check that the app is gone in Twitch -> Settings -> Connections, and that the clip list is empty. Check that the two connect buttons show again.
-    7. Connect an account while Clips is on. Then turn Clips off, and open the Clips page from the Manage link. Check that the page is read-only: the connect buttons and the clip settings form are gone. Check that "Remove account" still works.
-    8. Look in Worker -> Observability -> Logs, after the clip maintenance run (see `triggers.crons` in `wrangler.jsonc`), for a line that starts with `{"task":"clip-maintenance"`. The line never contains a token. A capacity warning may also appear there. See [If a capacity banner shows](03_maintenance.md#if-a-capacity-banner-shows).
+    5. Check that the clip shows in the list on the Clips page. Check that the "Edit on Twitch" link opens the clip's edit page on Twitch for the channel owner, and that Twitch refuses it for a Twitch account that is not the channel owner, an editor of the channel, or the account that made the clip.
+    6. On the Clips account page, press "Remove account". Then check that the app is gone in Twitch -> Settings -> Connections, and that the clip list is empty in every community. Check that "Connect with Twitch" shows again.
+    7. Connect an account again. Then turn Clips off, and open the Clips page from the Manage link. Check that the page is read-only: the clip settings form and the Edit column are gone. Check that the Clips account page still opens.
+    8. Look in Worker -> Observability -> Logs, after the clip maintenance run (see `triggers.crons` in `wrangler.jsonc`), for a line that starts with `{"task":"clip-maintenance"`. The line never contains a token.
 
-19. Check "Connect and add as my login" on the Clips page. Check the warning text, and that Twitch shows its approval page. Then check that the Twitch account shows on your Account page, and that Edit works on a clip.
-20. Open a link to `/c/<community>/clip/connect` from a page on another site (for example, paste it into a page you control). Check that it is refused with an error on the Clips page, and that no account is connected. A request without the `Sec-Fetch-Site` header (an older browser) is refused the same way.
-21. If `TOKEN_ENCRYPTION_KEY` is not set yet, open a Clips page as a system owner with Clips on. Check that "Make a key" makes a key, and that "Copy key" copies it. Use that key as the secret.
+19. Open a link to `/clip-account/connect` from a page on another site (for example, paste it into a page you control). Check that it is refused with an error on the Clips account page, and that no account is connected. A request without the `Sec-Fetch-Site` header (an older browser) is refused the same way.
+20. If `TOKEN_ENCRYPTION_KEY` is not set yet, open the Clips account page as a system owner. Check that "Make a key" makes a key, and that "Copy key" copies it. Use that key as the secret.
 
 If the user or `userLevel` check in step 7 fails, the Worker cannot tell moderators apart through aliases. Then create each moderator command without an alias: put the full `$(urlfetch ...)` URL directly in it, and rely on Nightbot's Moderator userlevel. Create those commands in the dashboard only.

@@ -4,8 +4,8 @@ import * as oauth from 'oauth4webapi';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { isFromPortal } from './fetch-site.js';
 import { fetchProfile, getProvider, tokenRequestOptions } from './providers.js';
-import { CLIP_SCOPE, clipUrl, finishClipConnect, revokeGrantedTokens } from '../../features/clip/connect.js';
-import { SLUG_PATTERN } from '../slugs.js';
+import { CLIP_SCOPE, clipConnectReturnUrl, finishClipConnect, revokeGrantedTokens } from '../../features/clip/connect.js';
+import { CONNECT_LINK_OPEN_MINUTES } from '../../features/clip/store.js';
 import { TOKEN_PATTERN } from '../../crypto.js';
 import { logFailure } from '../../log.js';
 import {
@@ -28,9 +28,9 @@ import { flashNow, redirectWithError, setFlash } from '../flash.js';
 import { page } from '../pages/layout.jsx';
 import { NotFoundError } from '../errors.js';
 
-// Sent as __Host-oauth.
+// Sent as __Host-oauth. A connect link lasts as long as the cookie after it is opened (see bindClipConnectLink).
 const OAUTH_COOKIE = 'oauth';
-const OAUTH_COOKIE_MAX_AGE_SECONDS = 600;
+const OAUTH_COOKIE_MAX_AGE_SECONDS = CONNECT_LINK_OPEN_MINUTES * 60;
 
 // An expected sign-in failure. handleCallback shows the "Sign-in failed" page for it.
 // Any other error is a bug or an outage, and goes to the portal's 500 page.
@@ -73,21 +73,33 @@ export function startLink(c) {
     return beginOAuth(c, requireProvider(c), { invite: null, linkUserId: c.get('user').id, clip: null });
 }
 
-// Starts the Twitch flow that connects the Twitch account that makes clips for a community.
+// Starts the Twitch flow that connects the site's Twitch account for clips.
 // The caller has checked the permission, and that Twitch and TOKEN_ENCRYPTION_KEY are set up.
-// With `addLogin`, the callback also adds the Twitch account as a login of the signed-in user.
 // This is a GET for the same reason as startLink().
-export function startClipConnect(c, { communityId, addLogin: addAsLogin }) {
-    const clip = { communityId, userId: c.get('user').id, addLogin: addAsLogin };
+export function startClipConnect(c) {
+    const clip = { userId: c.get('user').id, fromLink: false };
     return beginOAuth(c, getProvider(c.env, 'twitch'), { invite: null, linkUserId: null, clip });
+}
+
+// Makes an OAuth state. A connect link is bound to its state before the flow starts (see startClipConnectFromLink).
+export function newOAuthState() {
+    return oauth.generateRandomState();
+}
+
+// Starts the same flow for a person who opened a connect link, and so has no session. `state` is the OAuth
+// state that the caller bound to the link in the database. The cookie has no user: the callback gets the user from
+// the database, because a person could forge the cookie.
+// The caller has checked the link, the permission, and the setup.
+export function startClipConnectFromLink(c, state) {
+    return beginOAuth(c, getProvider(c.env, 'twitch'), { invite: null, linkUserId: null, clip: { fromLink: true }, state });
 }
 
 // Sends the browser to the provider.
 // `linkUserId` is the user who is adding a login, or null for a normal sign-in.
-// `clip` is { communityId, userId, addLogin } for the clip connect flow, or null.
-async function beginOAuth(c, provider, { invite, linkUserId, clip }) {
+// `clip` is { userId, fromLink: false } or { fromLink: true } for the clip connect flow, or null.
+// `state` is a state that the caller made, or omitted to make one.
+async function beginOAuth(c, provider, { invite, linkUserId, clip, state = oauth.generateRandomState() }) {
     const codeVerifier = oauth.generateRandomCodeVerifier();
-    const state = oauth.generateRandomState();
 
     const authUrl = new URL(provider.as.authorization_endpoint);
     authUrl.searchParams.set('client_id', provider.clientId);
@@ -125,7 +137,7 @@ export async function handleCallback(c) {
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
 
         if (clip !== null) {
-            return await finishClipConnect(c, tokens, profile, clip);
+            return await finishClipConnect(c, tokens, profile, clip, saved.state);
         }
         if (saved.link !== null) {
             return await linkLogin(c, provider, profile, saved.link);
@@ -142,11 +154,12 @@ export async function handleCallback(c) {
             cause: cause ? { name: cause.name, code: cause.code, message: cause.message } : undefined,
         });
         deleteCookie(c, OAUTH_COOKIE, COOKIE_OPTIONS);
-        // A clip connect that fails, for example when the person cancels at Twitch, goes back to the Clips page.
+        // A clip connect that fails, for example when the person cancels at Twitch, goes back to the Clips account page.
+        // A connect from a link goes to the home page, because that person has no session.
         // Tokens that Twitch gave before the failure are revoked.
         if (clip !== null) {
             await revokeGrantedTokens(c.env, error.tokens);
-            return redirectWithError(c, clipUrl(clip.communityId), 'Twitch did not connect the account.');
+            return redirectWithError(c, clipConnectReturnUrl(clip), 'Twitch did not connect the account.');
         }
         flashNow(c, 'error', 'We could not sign you in.');
         return page(c, 'Sign-in failed', (
@@ -290,16 +303,15 @@ function isValidSavedLogin(saved) {
 }
 
 // `clip` is missing in a cookie from before the clip flow existed. It must never be set with `link`,
-// and the provider must be Twitch.
+// and the provider must be Twitch. A session flow has the user. A connect link flow must not, because the
+// callback gets the user from the database.
 function isValidSavedClip(saved) {
     if (saved.clip === undefined || saved.clip === null) {
         return true;
     }
     const { clip } = saved;
-    return saved.link === null
-        && saved.provider === 'twitch'
-        && typeof clip === 'object'
-        && typeof clip.communityId === 'string' && SLUG_PATTERN.test(clip.communityId)
-        && Number.isSafeInteger(clip.userId)
-        && typeof clip.addLogin === 'boolean';
+    if (saved.link !== null || saved.provider !== 'twitch' || typeof clip !== 'object' || typeof clip.fromLink !== 'boolean') {
+        return false;
+    }
+    return clip.fromLink ? !Object.hasOwn(clip, 'userId') : Number.isSafeInteger(clip.userId);
 }

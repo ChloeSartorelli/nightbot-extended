@@ -36,6 +36,13 @@ import {
     showCommunities,
 } from './pages/communities.jsx';
 import { OWNER_INVITE, inviteOwner, removeOwnerAction, revokeOwnerInvite, showOwners } from './pages/owners.jsx';
+import {
+    connectClipAccount,
+    makeClipConnectLink,
+    openClipConnectLink,
+    removeClipAccountAction,
+    showClipAccount,
+} from '../features/clip/account-page.jsx';
 import { acceptInviteAction, showInvite } from './pages/invite.jsx';
 import { showAccount, unlinkAction } from './pages/account.jsx';
 import { deleteUserAction, showDeleteUser, showUsers } from './pages/users.jsx';
@@ -110,7 +117,6 @@ async function loadCapacityUse(db) {
 //   user      The signed-in user { id, displayName, ... }, or null.
 //   access    { userId, isOwner, roles } for that user, or null. See permissions.js.
 //   featureIsOn  On a feature page: false when the feature is off and the page is one that stays open.
-//   clipAccountCount  The number of communities with a connected clip account, for owners. Otherwise null.
 //   twitchChannelCount  The number of communities with a Twitch channel, for owners. Otherwise null.
 function loadSession(features) {
     return async (c, next) => {
@@ -120,7 +126,6 @@ function loadSession(features) {
         const access = user ? await loadAccess(c.env.DB, user.id) : null;
         c.set('access', access);
         const counts = access?.isOwner ? await loadCapacityUse(c.env.DB) : null;
-        c.set('clipAccountCount', counts?.clipAccounts ?? null);
         c.set('twitchChannelCount', counts?.twitchChannels ?? null);
         await next();
     };
@@ -185,6 +190,14 @@ export function createPortal(features = defaultFeatures) {
     app.post('/owners/invite', ...inviteOwners, inviteOwner);
     app.post('/owners/remove', ...manageOwners, removeOwnerAction);
     app.post('/owners/revoke', ...inviteOwners, revokeOwnerInvite);
+
+    const manageClipAccount = [requireUser, requirePermission('manageClipAccount')];
+    app.get('/clip-account', ...manageClipAccount, showClipAccount);
+    app.get('/clip-account/connect', ...manageClipAccount, connectClipAccount);
+    app.post('/clip-account/connect-link', ...manageClipAccount, makeClipConnectLink);
+    app.post('/clip-account/remove', ...manageClipAccount, removeClipAccountAction);
+    // No session: the one-time token made by connect-link is the authorisation.
+    app.get(`/clip-connect/${TOKEN}`, openClipConnectLink);
 
     const manageUsers = [requireUser, requirePermission('manageUsers')];
     app.get('/users', ...manageUsers, showUsers);

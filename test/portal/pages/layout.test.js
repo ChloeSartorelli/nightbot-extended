@@ -4,8 +4,8 @@ import { flashNow, setFlash } from '../../../src/portal/flash.js';
 import { Form, breadcrumbs, errorSummary, fieldAttributes, fieldError, fieldErrorMessage, flashOutOfBand, roleLabel, serverErrorPage } from '../../../src/portal/pages/layout.jsx';
 import { flashHtml, get, htmxConfigFrom, makePortalEnv, post, signIn } from '../../helpers/portal.js';
 import { createCommunity } from '../../helpers/communities.js';
-import { saveClipAccount } from '../../../src/features/clip/store.js';
-import { CHANNELS_WARNING_AT, CLIP_ACCOUNTS_PER_RUN, CLIP_ACCOUNTS_WARNING_AT, MAX_CHANNELS_PER_RUN } from '../../../src/limits.js';
+import { failingDb } from '../../helpers/clip.js';
+import { CHANNELS_WARNING_AT, MAX_CHANNELS_PER_RUN } from '../../../src/limits.js';
 
 const BANNER = 'OWNER_IDS is no longer needed. Delete the OWNER_IDS secret.';
 
@@ -59,6 +59,17 @@ test('an error response has "Error: " in the title, and the error summary is an 
     expect(body).toContain('<div class="error-summary" id="form-error" role="alert" tabindex="-1">');
     const ok = await get(env, '/communities', { cookie: owner.cookie });
     expect(ok.body).toContain('<title>Communities - Nightbot Extended</title>');
+});
+
+test('owners get a Clips account link in the navigation, and nobody else does', async () => {
+    const env = makePortalEnv();
+    await createCommunity(env.DB, 'a');
+    const owner = await signIn(env, { owner: true });
+    const admin = await signIn(env, { roles: { a: 'admin' } });
+    const forOwner = await get(env, '/clip-account', { cookie: owner.cookie });
+    expect(forOwner.body).toContain('<a href="/clip-account" aria-current="page">Clips account</a>');
+    expect((await get(env, '/', { cookie: owner.cookie })).body).toContain('<a href="/clip-account">Clips account</a>');
+    expect((await get(env, '/', { cookie: admin.cookie })).body).not.toContain('Clips account');
 });
 
 test('a forbidden page has "Error: " in the title', async () => {
@@ -289,20 +300,6 @@ describe('flashOutOfBand()', () => {
     });
 });
 
-// Adds communities c<from> up to c<to - 1>, each with a connected clip account.
-async function connectClipAccounts(env, from, to) {
-    for (let index = from; index < to; index++) {
-        await createCommunity(env.DB, `c${index}`);
-        await saveClipAccount(env, `c${index}`, {
-            twitchUserId: String(index),
-            displayName: `Name${index}`,
-            accessToken: 'a',
-            refreshToken: 'r',
-            expiresAt: Date.now() + 3600_000,
-        });
-    }
-}
-
 // Adds communities t<from> up to t<to - 1>, each with a Twitch channel. Uses batches, because there can be over a hundred.
 async function addChannelCommunities(env, from, to) {
     const statements = [];
@@ -317,16 +314,6 @@ async function addChannelCommunities(env, from, to) {
 }
 
 describe.each([
-    {
-        name: 'the clip accounts banner',
-        text: (count, ending) => `${count} communities have a Twitch account connected for clips. Each hourly check covers up to 22 accounts. ${ending} Twitch requires each token to be checked every hour.`,
-        near: 'Once more than 22 communities connect an account, the check will skip some tokens.',
-        reached: 'The check skips some tokens.',
-        warningAt: CLIP_ACCOUNTS_WARNING_AT,
-        limit: CLIP_ACCOUNTS_PER_RUN,
-        add: connectClipAccounts,
-        community: 'c0',
-    },
     {
         name: 'the Twitch channels banner',
         text: (count, ending) => `${count} communities have a Twitch channel. Each hourly name refresh checks up to 100 channels. ${ending}`,
@@ -380,8 +367,7 @@ describe.each([
     });
 });
 
-test('the literal limits in the banner tests match the constants', () => {
-    expect(CLIP_ACCOUNTS_PER_RUN).toBe(22);
+test('the literal limit in the banner tests matches the constant', () => {
     expect(MAX_CHANNELS_PER_RUN).toBe(100);
 });
 
@@ -389,8 +375,8 @@ test('a failed capacity count hides the banners, still renders the page, and log
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     const env = makePortalEnv();
     const owner = await signIn(env, { owner: true });
-    await env.DB.prepare('DROP TABLE clip_settings').run();
-    const { response, body } = await get(env, '/', { cookie: owner.cookie });
+    const failing = { ...env, DB: failingDb(env.DB, 'SELECT COUNT(*) AS twitch_channels') };
+    const { response, body } = await get(failing, '/', { cookie: owner.cookie });
     expect(response.status).toBe(200);
     expect(body).not.toContain('communities have a Twitch');
     expect(errors.mock.calls.some(([message]) => message === 'Capacity count failed')).toBe(true);

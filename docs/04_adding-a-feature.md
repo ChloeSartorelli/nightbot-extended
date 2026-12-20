@@ -22,8 +22,9 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
 - Some GET routes start an OAuth grant for a signed-in user (the account link and the clip connect). Each one has two more rules:
     - The provider must show its approval page again. Set `linkParameters` for the provider in `src/portal/auth/providers.js` (for example, Twitch's `force_verify`). Then another site cannot finish the grant without the person.
     - The route must refuse a request that does not come from the portal. Use `isFromPortal()` in `src/portal/auth/fetch-site.js`, and show the error with `redirectWithError`. Sign-in and invite routes do not use this check, because a person can open them from another site, for example from an invite link.
+- Only POST changes data, with two exceptions. The OAuth GET routes rely on the state cookie and PKCE. `/clip-connect/:token` relies on a one-time token, which a system owner makes with a POST. That route has no session, so it skips the `isFromPortal()` check. It still sets `linkParameters`. The callback takes the user from the database row that is bound to the OAuth state, never from the cookie.
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
-- A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes. Do not drop or rename them in the same update as the code change.
+- A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes in a migration that is applied before the deploy. Put a drop or rename of a table or column in its own migration file. Apply that file after the deploy (see step 4 of [Deploying an update](03_maintenance.md#deploying-an-update)).
 - Do not put SQL comments in a migration. The D1 dashboard console does not run a pasted file that has them. Explain the schema in [Database tables](#database-tables) instead.
 - JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
 - In Worker code, log a caught error with `logFailure()` in `src/log.js`. Never log the error object or its stack. See the comment on `logFailure()` for the reason.
@@ -116,15 +117,19 @@ All timestamps are UTC text from `datetime('now')`, for example `2026-12-01 09:3
 
 `communities.twitch_channel_id` is unique, so a Twitch channel belongs to at most one community. A feature reads the channel with `getTwitchChannel()` in `src/portal/store/communities.js`.
 
-`clip_settings.token_problem` is `NULL` when the tokens work. `'token'` means the account must be connected again. `'forbidden'` means Twitch refused a clip for the community's channel. `clip_settings.checked_at` is when the Twitch token was last checked or refreshed.
+The `clip_account` table holds the Twitch account of the Clips feature. The table has at most one row, with `id` 1. The row exists only while an account is connected. `token_broken` is `1` when the account must be connected again.
 
-The `clips` table holds the clips that `!clip` made. Clip maintenance deletes rows after `CLIP_RETENTION_HOURS` hours (in `src/features/clip/store.js`). `edit_url` is only shown to the clip's creator.
+`clip_settings.forbidden` is `1` when Twitch refused a clip for the community's channel. It is a community column, because each community has its own channel.
 
-Some column pairs are all or none. `communities.twitch_channel_id` and `twitch_channel_name` are both set or both `NULL`. So are the account columns of `clip_settings` (`twitch_user_id`, `twitch_display_name`, `token_ciphertext`, and `checked_at`).
+The `clip_connect_links` table holds the one-time links that connect the Clips account from a window with no session. It keeps the SHA-256 hash of the token only. A link lasts `CONNECT_LINK_LIFETIME_MINUTES` minutes (in `src/features/clip/store.js`). Opening the link sets `state_hash`, the hash of the OAuth state, and moves the expiry to `CONNECT_LINK_OPEN_MINUTES` minutes from then. The callback finds the row by that hash, and removes it when it uses it. The table has at most one row. The row is also removed when an account is connected.
 
-Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, and `invites.token_hash`.
+The `clips` table holds the clips that `!clip` made. Clip maintenance deletes rows after `CLIP_RETENTION_HOURS` hours (in `src/features/clip/store.js`). `edit_url` is the link to edit the clip on Twitch. The edit link lasts up to 24 hours, so the clip list keeps a clip no longer than that.
 
-The one exception is the Twitch tokens of the Clips feature. The Worker must use them, so `clip_settings.token_ciphertext` holds them encrypted with AES-GCM. The key is the `TOKEN_ENCRYPTION_KEY` secret, and the ciphertext is tied to the row's community. See `encryptText()` in `src/crypto.js`.
+`communities.twitch_channel_id` and `twitch_channel_name` are both set or both `NULL`.
+
+Secrets and tokens are stored as SHA-256 hashes only: `communities.secret_hash`, `sessions.token_hash`, `invites.token_hash`, and `clip_connect_links.token_hash`.
+
+The one exception is the Twitch tokens of the Clips feature. The Worker must use them, so `clip_account.token_ciphertext` holds them encrypted with AES-GCM. The key is the `TOKEN_ENCRYPTION_KEY` secret. See `encryptText()` in `src/crypto.js`.
 
 `community_features.feature_id` has no foreign key, because feature IDs live in code. A missing row means the feature is off.
 

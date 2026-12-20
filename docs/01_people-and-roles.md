@@ -2,7 +2,7 @@
 
 Open a community in the portal, then open its People tab.
 
-- System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, set a community's Twitch channel (in the Twitch channel tab), and edit every community. There is always at least one system owner.
+- System owner: can do everything. System owners create, rename, and delete communities, invite and remove system owners, see and delete users, set a community's Twitch channel (in the Twitch channel tab), manage the [Clips account](#clips-account-page-system-owners-only), and edit every community. There is always at least one system owner.
 - Admin: can edit their community, turn its features on or off, rotate its secret (in the Secret tab), and invite and remove editors in it. Admins cannot touch other admins or system owners.
 - Editor: can edit their community only.
 
@@ -28,25 +28,35 @@ The portal shows one chip for each distinct name a person has. The mark on a chi
 
 ## Clips
 
-- Admins and system owners can connect or remove the Twitch account that makes clips, and set the clip length and whether viewers can set the clip title. Editors can view the Clips page.
-- With "Let viewers set the clip title" on (the default), any viewer who can use `!clip` chooses the title, and Twitch shows the clip under the connected account. Turn the setting off, or limit the user level of `!clip` in Nightbot, to prevent this.
-- Edit on a clip works only for a portal user who has the connected Twitch account as a login. For everyone else, Edit is greyed out.
-- The Clips page opens read-only while the Clips feature is off. The clip list has no Edit buttons then. Admins and system owners can still Remove the account.
+- The Twitch account that makes the clips is set on the [Clips account page](#clips-account-page-system-owners-only). Admins and system owners can set a community's clip length and whether viewers can set the clip title. Editors can view the Clips page.
+- With "Let viewers set the clip title" on (the default), any viewer who can use `!clip` chooses the title, and Twitch shows the clip under the bot account. Turn the setting off, or limit the user level of `!clip` in Nightbot, to prevent this.
+- Everyone who can open the Clips page sees an "Edit on Twitch" link for each clip that has one. Twitch checks who is signed in, so only the channel owner, its Twitch editors, and the account that made the clip can change the clip. The link works for up to 24 hours, which is as long as the clip list keeps a clip.
+- The Clips page opens read-only while the Clips feature is off. The clip list has no Edit links then.
 
-While `TOKEN_ENCRYPTION_KEY` is not set, the Clips page of a community with Clips on shows a "Make a key" button to system owners. The browser makes the key. The portal does not send or keep it. For how to set it, see [setup step g](00_setup.md#g-set-the-secrets).
+Changing or clearing the community's Twitch channel deletes its saved clips. It clears a "Twitch refused" banner too, because that banner is about the old channel. The bot account stays connected.
 
-With no account connected, the Clips page has two buttons:
+The Clips page can show two banners:
 
-- "Connect with Twitch" connects the account.
-- "Connect and add as my login" also adds that Twitch account to your portal account as a login, so you can edit clip titles. This lets that Twitch account sign in to the portal as you, so use it only for an account that you control. If the account is already a login of another portal user, it is not added.
+- "Connect again": the stored token of the bot account no longer works. This banner shows in every community. A system owner can fix it. Everyone else is told to ask a system owner.
+- "Twitch refused": Twitch refused the last clip of this community's channel. The channel may have turned clips off or limited who can clip. Or the bot account may be banned or timed out in the channel.
 
-Twitch always shows its approval page. Both buttons are refused when the request does not come from the portal itself.
+## Clips account page (system owners only)
 
-Once an account is connected, the page has only a "Remove account" button. That button deletes the community's saved clips and asks Twitch to revoke the account's tokens. Twitch does not document that this ends every grant. To be sure, the person who connected the account can also disconnect the app in Twitch -> Settings -> Connections. To use another account, remove the current account, then connect the new one. A Twitch login added with "Connect and add as my login" stays on the portal account after "Remove account". To remove that login, unlink it on the [Account page](#account-page).
+One Twitch account makes the clips for every community. System owners have a "Clips account" link in the header. The page opens whether or not any community has Clips on. It shows the connected account, or says that none is connected. To use it:
 
-Changing or clearing the community's Twitch channel also deletes its saved clips. It clears a "Twitch refused" banner too, because that banner is about the old channel. The connected account stays.
+- Press "Connect with Twitch" to connect the bot account. Use a dedicated bot account.
+  - Twitch connects the account that is signed in on twitch.tv. To use another account, sign out of twitch.tv first.
+  - Twitch always shows its approval page.
+  - The portal refuses a connect request that does not come from the portal itself.
+  - Connecting does not add the account as a login of your portal account.
+- Press "Make a connect link" to connect the bot account from a private window, without signing out of twitch.tv in your main window.
+  - The page shows the link once. Open it in a private window or another browser where the bot account is signed in on twitch.tv.
+  - The link works once, and only while no account is connected. Open it within 5 minutes of making it. After you open it, you have 10 minutes to finish at Twitch. A new link replaces the old one, even if someone is using the old one at Twitch.
+  - Do not paste the link into a chat app, because a link preview can use it up. Anyone who opens the link first can connect their own Twitch account as the bot.
+- Press "Remove account" to remove it. That deletes the saved clips of every community and asks Twitch to revoke the account's tokens. Twitch does not document that this ends every grant. To be sure, the person who connected the account can also disconnect the app in Twitch -> Settings -> Connections. To use another account, remove the current one, then connect the new one.
+- While `TOKEN_ENCRYPTION_KEY` is not set, the page shows a "Make a key" button. The browser makes the key. The portal does not send or keep it. For how to set it, see [setup step g](00_setup.md#g-set-the-secrets).
 
-Two banners can show on the page. One says the account must be connected again, because its stored token no longer works. The other says Twitch refused the last clip. Twitch refuses a clip when the channel turned clips off or limits who can clip, or when the account is banned or timed out in that channel.
+If the account must be connected again, a banner says so. Remove the account, then connect it again.
 
 ## Account page
 

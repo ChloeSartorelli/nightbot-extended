@@ -1,12 +1,12 @@
 import { describe, expect, test, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { network } from '../../network.js';
-import { clearClipAccount, failingDb } from '../../helpers/clip.js';
+import { clearClipAccount, clipAccountRow, clipSettingsRow, failingDb } from '../../helpers/clip.js';
 import { createCommunity } from '../../helpers/communities.js';
 import { makePortalEnv } from '../../helpers/portal.js';
 import { CLIPS_URL, twitchCreateClipHandler, twitchTokenHandler } from '../../helpers/provider-api.js';
 import { commands } from '../../../src/features/clip/commands.js';
-import { getClipSettings, saveClipAccount, saveClipSettings, listRecentClips } from '../../../src/features/clip/store.js';
+import { getClipSettings, saveClipAccount, saveClipSettings, setClipForbidden, listRecentClips } from '../../../src/features/clip/store.js';
 
 const CLIP_URL = 'https://clips.twitch.tv/AwkwardHelplessSalamander';
 const USER = { displayName: 'Night  Owl', name: 'night', provider: 'twitch', providerId: '1', userLevel: 'everyone' };
@@ -19,7 +19,7 @@ async function setup({ channel = true, connect = true, env: overrides } = {}) {
         await env.DB.prepare("UPDATE communities SET twitch_channel_id = '555', twitch_channel_name = 'chan' WHERE id = 'main'").run();
     }
     if (connect) {
-        await saveClipAccount(env, 'main', {
+        await saveClipAccount(env, {
             twitchUserId: '99',
             displayName: 'Clipper',
             accessToken: 'the-access-token',
@@ -47,7 +47,7 @@ describe('replies', () => {
 
     test('no account', async () => {
         const ctx = await setup({ connect: false });
-        expect(await run(ctx)).toBe('No Twitch account is connected for clips. Ask an admin to connect one in Nightbot Extended.');
+        expect(await run(ctx)).toBe('No Twitch account is connected for clips. Ask a system owner to connect one in Nightbot Extended.');
     });
 
     test.each([
@@ -57,26 +57,28 @@ describe('replies', () => {
         const ctx = await setup();
         ctx.env = { ...ctx.env, ...missing };
         expect(await run(ctx)).toBe('Clips are not set up yet. Ask a system owner to finish the setup in Nightbot Extended.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect((await getClipSettings(ctx.env.DB, 'main')).forbidden).toBe(false);
     });
 
     test('tokens that cannot be decrypted are a setup problem, and the account is not marked', async () => {
         const ctx = await setup();
         vi.spyOn(console, 'error').mockImplementation(() => {});
-        await ctx.env.DB.prepare("UPDATE clip_settings SET token_ciphertext = 'garbage'").run();
+        await ctx.env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'garbage'").run();
         expect(await run(ctx)).toBe('Clips are not set up yet. Ask a system owner to finish the setup in Nightbot Extended.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect((await clipAccountRow(ctx.env.DB)).token_broken).toBe(0);
     });
 
     test('an account that needs to be connected again', async () => {
         const ctx = await setup();
-        await ctx.env.DB.prepare("UPDATE clip_settings SET token_problem = 'token'").run();
-        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again in Nightbot Extended.');
+        await ctx.env.DB.prepare("UPDATE clip_account SET token_broken = 1").run();
+        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again. Ask a system owner to do this in Nightbot Extended.');
     });
 
-    test('created: replies with the link, stores the clip, and clears a forbidden problem', async () => {
+    test('created: replies with the link, stores the clip, and clears the forbidden mark of the community only', async () => {
         const ctx = await setup();
-        await ctx.env.DB.prepare("UPDATE clip_settings SET token_problem = 'forbidden'").run();
+        await createCommunity(ctx.env.DB, 'other');
+        await setClipForbidden(ctx.env.DB, 'main', '99');
+        await setClipForbidden(ctx.env.DB, 'other', '99');
         network.use(twitchCreateClipHandler());
         expect(await run(ctx, { name: 'Lily is not a ninja' })).toBe(CLIP_URL);
         const [stored] = await listRecentClips(ctx.env.DB, 'main', Date.now());
@@ -86,23 +88,26 @@ describe('replies', () => {
             title: 'Lily is not a ninja',
             requestedBy: 'Night Owl',
         });
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect((await getClipSettings(ctx.env.DB, 'main')).forbidden).toBe(false);
+        expect((await getClipSettings(ctx.env.DB, 'other')).forbidden).toBe(true);
     });
 
-    test('403 sets the forbidden problem', async () => {
+    test('403 sets the forbidden mark of the community only', async () => {
         const ctx = await setup();
+        await createCommunity(ctx.env.DB, 'other');
         network.use(twitchCreateClipHandler({ status: 403, json: {} }));
-        expect(await run(ctx)).toBe('The connected Twitch account cannot make clips of this channel.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBe('forbidden');
+        expect(await run(ctx)).toBe('The Twitch account for clips cannot make clips of this channel.');
+        expect((await getClipSettings(ctx.env.DB, 'main')).forbidden).toBe(true);
+        expect(await clipSettingsRow(ctx.env.DB, 'other')).toBeNull();
     });
 
     test('403 still replies, and logs the failure, when saving the problem fails', async () => {
         const ctx = await setup();
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        const db = failingDb(ctx.env.DB, 'UPDATE clip_settings SET token_problem');
+        const db = failingDb(ctx.env.DB, 'INSERT INTO clip_settings');
         network.use(twitchCreateClipHandler({ status: 403, json: {} }));
         const reply = await commands.clip.run({ db, env: ctx.env, community: ctx.community, params: new URLSearchParams(), user: USER });
-        expect(reply).toBe('The connected Twitch account cannot make clips of this channel.');
+        expect(reply).toBe('The Twitch account for clips cannot make clips of this channel.');
         expect(JSON.stringify(errors.mock.calls)).toContain('D1 is down');
     });
 
@@ -145,14 +150,14 @@ describe('replies', () => {
     test('a clip that Twitch made is still replied with when saving it fails, and the failure is logged', async () => {
         const ctx = await setup();
         const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-        await ctx.env.DB.prepare("UPDATE clip_settings SET token_problem = 'forbidden'").run();
+        await setClipForbidden(ctx.env.DB, 'main', '99');
         const db = failingDb(ctx.env.DB, 'INSERT INTO clips');
         network.use(twitchCreateClipHandler());
         const reply = await commands.clip.run({ db, env: ctx.env, community: ctx.community, params: new URLSearchParams({ name: 'x' }), user: USER });
         expect(reply).toBe(CLIP_URL);
         expect(JSON.stringify(errors.mock.calls)).toContain('D1 is down');
-        // The failed save does not stop the problem from being cleared.
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        // The failed save does not stop the forbidden mark from being cleared.
+        expect((await getClipSettings(ctx.env.DB, 'main')).forbidden).toBe(false);
     });
 });
 
@@ -202,8 +207,8 @@ describe('the request to Twitch', () => {
 
     test('refreshes the token first when it expires within 5 minutes', async () => {
         const ctx = await setup();
-        await clearClipAccount(ctx.env.DB, 'main');
-        await saveClipAccount(ctx.env, 'main', {
+        await clearClipAccount(ctx.env.DB);
+        await saveClipAccount(ctx.env, {
             twitchUserId: '99', displayName: 'Clipper', accessToken: 'old-a', refreshToken: 'old-r', expiresAt: Date.now() + 60 * 1000,
         });
         const calls = [];
@@ -214,10 +219,10 @@ describe('the request to Twitch', () => {
 });
 
 describe('the account changes while a clip is made', () => {
-    // Replaces the account of the community with another one.
+    // Replaces the site's account with another one.
     async function replaceAccount(env) {
-        await clearClipAccount(env.DB, 'main');
-        await saveClipAccount(env, 'main', {
+        await clearClipAccount(env.DB);
+        await saveClipAccount(env, {
             twitchUserId: '77', displayName: 'Other', accessToken: 'other-a', refreshToken: 'other-r', expiresAt: Date.now() + 3600 * 1000,
         });
     }
@@ -230,17 +235,37 @@ describe('the account changes while a clip is made', () => {
         });
     }
 
-    test('a 403 does not mark an account that was connected during the request', async () => {
+    test('a 403 does not mark the community when another account was connected during the request', async () => {
         const ctx = await setup();
         network.use(answerAfter(() => replaceAccount(ctx.env), 403));
-        expect(await run(ctx)).toBe('The connected Twitch account cannot make clips of this channel.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect(await run(ctx)).toBe('The Twitch account for clips cannot make clips of this channel.');
+        expect(await clipSettingsRow(ctx.env.DB, 'main')).toBeNull();
+    });
+
+    test('a clip is saved when another request refreshed the tokens of the account during the request', async () => {
+        const ctx = await setup();
+        network.use(http.post(CLIPS_URL, async () => {
+            await ctx.env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'refreshed-by-another-request'").run();
+            return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
+        }));
+        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect((await listRecentClips(ctx.env.DB, 'main', Date.now())).map((clip) => clip.clipId)).toEqual(['abc']);
+    });
+
+    test('a clip made by an account that was replaced during the request is not saved', async () => {
+        const ctx = await setup();
+        network.use(http.post(CLIPS_URL, async () => {
+            await replaceAccount(ctx.env);
+            return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
+        }));
+        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect(await listRecentClips(ctx.env.DB, 'main', Date.now())).toEqual([]);
     });
 
     test('a clip made while the account is removed is replied with but not saved', async () => {
         const ctx = await setup();
         network.use(http.post(CLIPS_URL, async () => {
-            await clearClipAccount(ctx.env.DB, 'main');
+            await clearClipAccount(ctx.env.DB);
             return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
         }));
         expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
@@ -251,9 +276,9 @@ describe('the account changes while a clip is made', () => {
         const ctx = await setup();
         network.use(answerAfter(() => ctx.env.DB.batch([
             ctx.env.DB.prepare('DELETE FROM clips'),
-            ctx.env.DB.prepare('UPDATE clip_settings SET twitch_user_id = NULL, twitch_display_name = NULL, token_ciphertext = NULL, checked_at = NULL'),
+            ctx.env.DB.prepare('DELETE FROM clip_account'),
         ]), 401));
-        expect(await run(ctx)).toBe('No Twitch account is connected for clips. Ask an admin to connect one in Nightbot Extended.');
+        expect(await run(ctx)).toBe('No Twitch account is connected for clips. Ask a system owner to connect one in Nightbot Extended.');
     });
 
     test('a 401 followed by a second 401 does not mark an account that was connected meanwhile', async () => {
@@ -267,8 +292,8 @@ describe('the account changes while a clip is made', () => {
                 return HttpResponse.json({}, { status: 401 });
             })
         );
-        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again in Nightbot Extended.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again. Ask a system owner to do this in Nightbot Extended.');
+        expect((await clipAccountRow(ctx.env.DB)).token_broken).toBe(0);
     });
 });
 
@@ -292,11 +317,11 @@ describe('a 401', () => {
         expect(calls).toEqual(['Bearer the-access-token', 'Bearer twitch-access-token']);
     });
 
-    test('a second 401 sets the token problem and asks to connect again', async () => {
+    test('a second 401 marks the account as broken and asks to connect again', async () => {
         const ctx = await setup();
         network.use(twitchTokenHandler({}), twitchCreateClipHandler({ status: 401, json: {} }));
-        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again in Nightbot Extended.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBe('token');
+        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again. Ask a system owner to do this in Nightbot Extended.');
+        expect((await clipAccountRow(ctx.env.DB)).token_broken).toBe(1);
     });
 
     test('a refresh that fails for another reason throws and does not mark the account', async () => {
@@ -306,7 +331,7 @@ describe('a 401', () => {
             twitchCreateClipHandler({ status: 401, json: {} })
         );
         await expect(run(ctx)).rejects.toThrow('Twitch token refresh failed with status 400.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBeNull();
+        expect((await clipAccountRow(ctx.env.DB)).token_broken).toBe(0);
     });
 
     test('a malformed token answer throws an error whose message has no token', async () => {
@@ -322,13 +347,13 @@ describe('a 401', () => {
         expect(error.message).not.toMatch(/leaked-access|leaked-refresh|the-refresh-token/);
     });
 
-    test('a rejected refresh sets the token problem and asks to connect again', async () => {
+    test('a rejected refresh marks the account as broken and asks to connect again', async () => {
         const ctx = await setup();
         network.use(
             twitchTokenHandler({ status: 400, json: { status: 400, message: 'Invalid refresh token' } }),
             twitchCreateClipHandler({ status: 401, json: {} })
         );
-        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again in Nightbot Extended.');
-        expect((await getClipSettings(ctx.env.DB, 'main')).problem).toBe('token');
+        expect(await run(ctx)).toBe('The Twitch account for clips needs to be connected again. Ask a system owner to do this in Nightbot Extended.');
+        expect((await clipAccountRow(ctx.env.DB)).token_broken).toBe(1);
     });
 });
