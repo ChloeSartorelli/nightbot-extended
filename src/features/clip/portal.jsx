@@ -309,7 +309,7 @@ function settingsSection(community, settings, { canManage, isOn }, { errors, typ
                 />
             </label>
             {fieldErrorMessage(errors, LENGTH_INPUT_ID)}
-            <label>
+            <label class="check">
                 <input
                     type="checkbox"
                     id={TITLES_INPUT_ID}
