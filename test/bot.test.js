@@ -18,13 +18,23 @@ async function makeEnv() {
     return { DB: db };
 }
 
-function makeRequest(query = 'action=test', { path = `/${SECRET}/run`, method = 'GET', user } = {}) {
-    const headers = user ? { 'Nightbot-User': user } : {};
+function makeRequest(query = 'action=test', { path = `/${SECRET}/run`, method = 'GET', user, channel } = {}) {
+    const headers = {};
+    if (user) {
+        headers['Nightbot-User'] = user;
+    }
+    if (channel) {
+        headers['Nightbot-Channel'] = channel;
+    }
     return new Request(`https://bot.example.com${path}?${query}`, { method, headers });
 }
 
+function providerHeader(provider, userLevel = 'everyone') {
+    return `name=night&displayName=Night&provider=${provider}&providerId=1&userLevel=${userLevel}`;
+}
+
 function userHeader(userLevel) {
-    return `name=night&displayName=Night&provider=twitch&providerId=1&userLevel=${userLevel}`;
+    return providerHeader('twitch', userLevel);
 }
 
 // A stub action that belongs to the 'testing' feature.
@@ -179,6 +189,92 @@ test('an action of a feature that is off replies that the feature is not enabled
     expect(response.status).toBe(200);
     expect(body).toBe(FEATURE_OFF_MESSAGE);
     expect(ran).not.toHaveBeenCalled();
+});
+
+function twitchOnlyActions(run = async () => 'ok') {
+    return stubActions({ test: { ...stub(run), platforms: ['twitch'] } });
+}
+
+test('a command with platforms runs when the channel and the user are on a listed platform', async () => {
+    silenceConsole();
+    const { response, body } = await call(makeRequest('action=test', { channel: providerHeader('twitch'), user: providerHeader('twitch') }), { actions: twitchOnlyActions() });
+    expect(response.status).toBe(200);
+    expect(body).toBe('ok');
+});
+
+test('a command with platforms runs from a timer, which has a channel and no user', async () => {
+    silenceConsole();
+    const { body } = await call(makeRequest('action=test', { channel: providerHeader('twitch') }), { actions: twitchOnlyActions() });
+    expect(body).toBe('ok');
+});
+
+async function expectEmptyReply(requestOptions, label) {
+    const ran = vi.fn(async () => 'ok');
+    const { response, body } = await call(makeRequest('action=test', requestOptions), { actions: twitchOnlyActions(ran) });
+    expect(response.status, label).toBe(200);
+    expect(body, label).toBe('');
+    expect(response.headers.get('X-Content-Type-Options'), label).toBe('nosniff');
+    expect(ran, label).not.toHaveBeenCalled();
+}
+
+test('other platforms get an empty reply', async () => {
+    silenceConsole();
+    for (const provider of ['discord', 'youtube']) {
+        await expectEmptyReply({ channel: providerHeader(provider) }, provider);
+    }
+});
+
+test('an unknown platform gets an empty reply', async () => {
+    silenceConsole();
+    const channels = {
+        'no channel header': undefined,
+        'no provider': 'name=night&displayName=Night&providerId=1',
+        'empty provider': 'name=night&provider=',
+        'wrong case': providerHeader('Twitch'),
+    };
+    for (const [label, channel] of Object.entries(channels)) {
+        await expectEmptyReply({ channel, user: providerHeader('twitch') }, label);
+    }
+});
+
+test('both the channel and the user must be on a listed platform', async () => {
+    silenceConsole();
+    await expectEmptyReply({ channel: providerHeader('discord'), user: providerHeader('twitch') }, 'discord channel');
+    await expectEmptyReply({ channel: providerHeader('twitch'), user: providerHeader('discord') }, 'discord user');
+    await expectEmptyReply({ channel: providerHeader('twitch'), user: 'name=night&userLevel=everyone' }, 'user without provider');
+});
+
+test('the real clip command is refused on Discord and not refused on Twitch', async () => {
+    silenceConsole();
+    const env = await makeEnv();
+    await enableFeature(env.DB, 'main', 'clip');
+    // MSW fails any outbound request, so a refused call cannot make a clip.
+    const discord = await call(makeRequest('action=clip', { channel: providerHeader('discord'), user: providerHeader('discord') }), { env, actions: defaultActions });
+    expect(discord.response.status).toBe(200);
+    expect(discord.body).toBe('');
+    const twitch = await call(makeRequest('action=clip', { channel: providerHeader('twitch'), user: providerHeader('twitch') }), { env, actions: defaultActions });
+    expect(twitch.body).toBe('This community has no Twitch channel yet. Ask a system owner to set it in Nightbot Extended.');
+});
+
+test('the platforms check comes before the feature-off check', async () => {
+    silenceConsole();
+    const env = await makeEnv();
+    await env.DB.prepare("UPDATE community_features SET enabled = 0 WHERE feature_id = 'testing'").run();
+    const { body } = await call(makeRequest('action=test', { channel: providerHeader('discord') }), { env, actions: twitchOnlyActions() });
+    expect(body).toBe('');
+});
+
+test('the platforms check comes before the moderator check', async () => {
+    silenceConsole();
+    const actions = stubActions({ test: { ...stub(async () => 'ok', { modOnly: true }), platforms: ['twitch'] } });
+    const { body } = await call(makeRequest('action=test', { channel: providerHeader('discord'), user: providerHeader('twitch') }), { actions });
+    expect(body).toBe('');
+});
+
+test('a command without platforms runs on Discord', async () => {
+    silenceConsole();
+    const { body } = await call(makeRequest('action=test', { channel: providerHeader('discord') }));
+    expect(body).toBe('ok');
 });
 
 test('a feature with no row is off', async () => {
@@ -370,12 +466,13 @@ function loggedLine(logs) {
 
 test('each request logs action, community and user details', async () => {
     const logs = vi.spyOn(console, 'log').mockImplementation(() => {});
-    await call(makeRequest('action=test', { user: userHeader('moderator') }));
+    await call(makeRequest('action=test', { user: userHeader('moderator'), channel: providerHeader('discord') }));
 
     expect(loggedLine(logs)).toEqual({
         action: 'test',
         community: 'main',
         name: 'night',
+        platform: 'discord',
         provider: 'twitch',
         userLevel: 'moderator',
     });
@@ -390,6 +487,7 @@ test('the log line has null user fields when the header is missing', async () =>
         action: 'test',
         community: 'main',
         name: null,
+        platform: null,
         provider: null,
         userLevel: null,
     });

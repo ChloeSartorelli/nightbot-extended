@@ -1,6 +1,7 @@
 // The feature registry. A feature is one folder under src/features/. The list below holds them.
 // The rules and an example are in docs/04_adding-a-feature.md.
 import { RESERVED_COMMUNITY_PATHS, SLUG_PATTERN } from '../portal/slugs.js';
+import { PROVIDER_NAMES } from '../nightbot.js';
 import clip from './clip/index.js';
 import quotes from './quotes/index.js';
 
@@ -18,6 +19,13 @@ function isRouteList(routes) {
 
 function isNonEmptyString(value) {
     return typeof value === 'string' && value !== '';
+}
+
+function isProviderList(value) {
+    return Array.isArray(value)
+        && value.length > 0
+        && new Set(value).size === value.length
+        && value.every((item) => Object.hasOwn(PROVIDER_NAMES, item));
 }
 
 // Checks the fields that the setup and usage pages read.
@@ -46,6 +54,7 @@ function checkHelpFields(name, command) {
 // if an action name is invalid or used twice;
 // if an action is not { modOnly: boolean, run: function }; if its help fields are missing or invalid
 // (usage, description, examples, and the optional query);
+// if platforms is present and is not a list of one or more different provider ids;
 // if portal is not a function;
 // or if availableWhenOff is present and is not a list of "GET /path" or "POST /path" strings.
 export function buildRegistry(list) {
@@ -74,6 +83,9 @@ export function buildRegistry(list) {
             }
             if (typeof action.modOnly !== 'boolean' || typeof action.run !== 'function') {
                 throw new Error(`Command "${name}" must have a boolean modOnly and a run function.`);
+            }
+            if (action.platforms !== undefined && !isProviderList(action.platforms)) {
+                throw new Error(`Command "${name}" platforms must be a non-empty list of provider ids without repeats when it is present.`);
             }
             checkHelpFields(name, action);
             actions[name] = { ...action, featureId: feature.id };

@@ -11,6 +11,7 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
 7. Open the Cloudflare logs (dashboard: Worker -> Observability -> Logs, or run `npx wrangler tail`). For each chat request, check these:
    - The logged user is the person who typed the command.
    - `userLevel` is right.
+   - `platform` is the platform where the command ran: `twitch` in Twitch chat, and `discord` in a linked Discord server.
    - Open one log entry's full JSON. No field contains the secret.
    - Do not share `wrangler tail` output. It shows full request URLs, including the secret.
 8. Check how cooldowns behave. A cooldown on the alias and a cooldown on the base command may both apply. Test with two people.
@@ -40,7 +41,8 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
     5. Check that the clip shows in the list on the Clips page. Check that the "Edit on Twitch" link opens the clip's edit page on Twitch for the channel owner, and that Twitch refuses it for a Twitch account that is not the channel owner, an editor of the channel, or the account that made the clip.
     6. On the Clips account page, press "Remove account". Then check that the app is gone in Twitch -> Settings -> Connections, and that the clip list is empty in every community. Check that "Connect with Twitch" shows again.
     7. Connect an account again. Then turn Clips off, and open the Clips page from the Manage link. Check that the page is read-only: the clip settings form and the Edit column are gone. Check that the Clips account page still opens.
-    8. Look in Worker -> Observability -> Logs, after the clip maintenance run (see `triggers.crons` in `wrangler.jsonc`), for a line that starts with `{"task":"clip-maintenance"`. The line never contains a token.
+    8. In a Discord server linked to the same Nightbot account, run `!clip` and `!botapi action=clip`. Check that Nightbot posts nothing and that no clip is made. Nightbot's docs do not say what Nightbot does with an empty reply, and this step checks it.
+    9. Look in Worker -> Observability -> Logs, after the clip maintenance run (see `triggers.crons` in `wrangler.jsonc`), for a line that starts with `{"task":"clip-maintenance"`. The line never contains a token.
 
 19. Open a link to `/clip-account/connect` from a page on another site (for example, paste it into a page you control). Check that it is refused with an error on the Clips account page, and that no account is connected. A request without the `Sec-Fetch-Site` header (an older browser) is refused the same way.
 20. If `TOKEN_ENCRYPTION_KEY` is not set yet, open the Clips account page as a system owner. Check that "Make a key" makes a key, and that "Copy key" copies it. Use that key as the secret.

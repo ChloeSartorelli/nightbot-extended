@@ -72,6 +72,18 @@ test('ids that do not match [a-z0-9-]{1,32} are refused', () => {
     }
 });
 
+test("a command's platforms must be a non-empty list of provider ids without repeats", () => {
+    for (const platforms of [[], 'twitch', [1], null, ['Twitch'], ['twich'], ['twitch', 'twitch'], ['constructor']]) {
+        expect(() => buildRegistry(featureWith({ platforms }))).toThrow(/Command "one" platforms/);
+    }
+});
+
+test("a command's platforms can be left out or list provider ids", () => {
+    expect(() => buildRegistry(featureWith({ platforms: ['twitch'] }))).not.toThrow();
+    expect(() => buildRegistry(featureWith({ platforms: ['twitch', 'discord'] }))).not.toThrow();
+    expect(() => buildRegistry(featureWith({}))).not.toThrow();
+});
+
 test('a command must have a boolean modOnly', () => {
     for (const modOnly of [undefined, 'true', 1, null]) {
         expect(() => buildRegistry(featureWith({ modOnly }))).toThrow(/boolean modOnly/);

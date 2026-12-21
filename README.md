@@ -4,7 +4,7 @@ A small Cloudflare Worker with two jobs. First, Nightbot calls it with `$(urlfet
 
 ```
 src/index.js      Worker entry. Sends portal requests to the portal and all other requests to the bot, and runs the cron jobs.
-src/bot.js        Chat API: secret lookup, moderator check, reply cap
+src/bot.js        Chat API: secret lookup, platform check, moderator check, reply cap
 src/features/     One folder per feature (chat commands, portal pages, and SQL), plus the registry
 src/portal/       The portal: auth/ (sign-in), store/ (SQL and rules), pages/ (one file per set of pages)
 src/client/       Browser scripts, built into public/js/
@@ -33,7 +33,7 @@ There's also a web portal where communities and features can be managed, includi
 3. The base command uses `$(urlfetch)` to call `https://bot.example.com/COMMUNITY_SECRET/run?action=quote&id=3`.
 4. Cloudflare's WAF rules block requests with the wrong path, and optionally requests without the Nightbot header ([setup step k](docs/00_setup.md#k-security-rules)).
 5. The Worker hashes the secret in the path and finds the community in D1. No match means "Not found".
-6. The Worker finds the action (`quote`) in the feature registry. If its feature is not turned on for that community, the reply is "That feature isn't enabled for this community." Otherwise it runs the action and replies in plain text. Nightbot posts the reply in chat.
+6. The Worker finds the action (`quote`) in the feature registry. If the command works only on [some platforms](docs/04_adding-a-feature.md#the-feature-module) and was run on another one, the reply is empty. If its feature is not turned on for that community, the reply is "That feature isn't enabled for this community." Otherwise it runs the action and replies in plain text. Nightbot posts the reply in chat.
 
 ### Portal
 

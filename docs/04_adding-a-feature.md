@@ -40,6 +40,10 @@ A feature module is the default export of its folder's `index.js`. Its fields:
 - `label`: the name of the feature in the Features table on the community page.
 - `commands`: optional. An object that maps each command name to a command (fields below). The name is the value of the `action` query parameter of the chat API. It must be lowercase letters, digits, and hyphens. The Setup page shows the chat command as `!` followed by the command's name.
   - `modOnly`: required. A boolean. `true` means only the Nightbot channel owner and moderators can run it. `src/bot.js` does the moderator check, so a command must not do it.
+  - `platforms`: optional. A list of provider ids. The valid ids are the keys of `PROVIDER_NAMES` in `src/nightbot.js`. Leave it out to let the command work on every platform. The Usage page lists the platforms.
+    - `src/bot.js` reads the provider in the `Nightbot-Channel` header. If the request also has a `Nightbot-User` header, the provider in that header must be in the list too. A timer has no `Nightbot-User` header, so the channel alone decides.
+    - `src/bot.js` checks `platforms` before the feature-off check. If the `Nightbot-Channel` header is missing, or a header's provider is missing or not in the list, `src/bot.js` sends an empty reply and does not run the command. A command must not check the platform itself.
+    - Anyone with the community secret can set these headers. Use `platforms` to keep a command out of chat on other platforms, not as a security check.
   - `run({ db, env, community, params, user })`: returns the reply as a string. Its arguments are:
     - `db`: the D1 database.
     - `env`: the Worker bindings and secrets, for a command that calls another service.
@@ -56,7 +60,7 @@ A feature module is the default export of its folder's `index.js`. Its fields:
 - `portal`: optional. A function `portal(app)` that adds the portal pages. See below. A feature without `portal` gets Setup and Usage buttons in the Features table, but no Manage button. A feature with `portal` always gets a Manage link, even when the feature is off.
 - `availableWhenOff`: optional. A list of extra routes that still work while the feature is off. Each is a string `'METHOD /path'`, with the path relative to the feature's app, such as `'POST /remove'`. HEAD counts as GET. Do not list `'GET /'`, because the main page always opens while the feature is off.
 
-The Worker does not start if two features use the same id or command name. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
+The Worker does not start if two features use the same id or command name. It also does not start if a command's `platforms` is not a non-empty list of provider ids without repeats. Once a feature is in use, do not rename its commands or the parameters in its `query`, because communities copy them into Nightbot.
 
 The Setup and Usage pages are at `/c/<community>/features/<id>/setup` and `/c/<community>/features/<id>/usage`. Anyone who can open the community can see them, and they open even when the feature is off. They then show a banner under the heading that says the feature is off. The community page links to them. A feature with portal pages must also show `breadcrumbs` and `featureHelpLinks` on its main page. See [Portal pages](#portal-pages).
 

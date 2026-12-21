@@ -103,6 +103,30 @@ test('the usage page shows the usage line, who can use it, the description, the 
     expect(body).toContain(WRONG_INPUT_TEXT);
 });
 
+test('the usage page says where a command works only when it has platforms', async () => {
+    const { env, cookie } = await setUp();
+    const twitchOnly = { ...demo.commands.hello, platforms: ['twitch'] };
+    const custom = { ...features, demo: { ...demo, commands: { hello: twitchOnly, wipe: demo.commands.wipe } } };
+    const withPlatforms = await get(env, '/c/main/features/demo/usage', { cookie, features: custom });
+    expect(withPlatforms.body.match(/Where it works/g)).toHaveLength(1);
+    expect(withPlatforms.body).toContain('Where it works: Twitch chat only.');
+    const without = await get(env, '/c/main/features/quiet/usage', { cookie, features });
+    expect(without.body).not.toContain('Where it works');
+});
+
+test('the usage page lists several platforms with an Oxford comma', async () => {
+    const { env, cookie } = await setUp();
+    const cases = [
+        [['twitch', 'discord'], 'Where it works: Twitch and Discord chat only.'],
+        [['twitch', 'discord', 'youtube'], 'Where it works: Twitch, Discord, and YouTube chat only.'],
+    ];
+    for (const [platforms, line] of cases) {
+        const custom = { demo: { ...demo, commands: { hello: { ...demo.commands.hello, platforms } } } };
+        const { body } = await get(env, '/c/main/features/demo/usage', { cookie, features: custom });
+        expect(body).toContain(line);
+    }
+});
+
 test('the real quotes feature has setup and usage pages', async () => {
     const { env, cookie } = await setUp();
     const quotesSetup = await get(env, '/c/main/features/quotes/setup', { cookie });

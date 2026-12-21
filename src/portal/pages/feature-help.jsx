@@ -4,12 +4,16 @@
 import { breadcrumbs, page, rowContext, table } from './layout.jsx';
 import { NotFoundError } from '../errors.js';
 import { isFeatureEnabled } from '../../features/settings.js';
+import { PROVIDER_NAMES } from '../../nightbot.js';
 
 const DASHBOARD_URL = 'https://nightbot.tv/commands/custom';
 
 // Nightbot names for the two userlevels, with the description from the Nightbot documentation.
 const EVERYONE = { value: 'everyone', description: 'Normal User', alias: '!botapi' };
 const MODERATOR = { value: 'moderator', description: 'Channel Moderator', alias: '!botapi-mod' };
+
+// Lists names with the Oxford comma.
+const NAME_LIST = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
 
 const NO_COMMANDS = <p>This feature has no chat commands.</p>;
 const WRONG_INPUT = <p>If a command needs input and the input is missing or badly formed, the bot replies with the command's usage line.</p>;
@@ -157,6 +161,7 @@ export async function showFeatureUsage(c) {
             <section>
                 <h2><code>{command.usage}</code></h2>
                 <p>Who can use it: {command.modOnly ? 'moderators only' : 'everyone'}.</p>
+                {command.platforms ? <p>Where it works: {NAME_LIST.format(command.platforms.map((id) => PROVIDER_NAMES[id]))} chat only.</p> : null}
                 <p>{command.description}</p>
                 {exampleRows.length > 0 ? table(['You type', 'The bot replies'], exampleRows) : null}
             </section>

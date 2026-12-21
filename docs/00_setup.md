@@ -165,7 +165,9 @@ Blocked requests do not reach the Worker, so they do not count towards the free 
 
 ### l. Nightbot commands
 
-Do this in each Nightbot command list. Use the same community secret in every command list that should share quotes (for example a community's Twitch channel and its Discord server). Use a different community for anything that should be kept apart.
+A Nightbot account has one command list. The account's Twitch channel and any Discord server linked to the account [share that list](https://docs.nightbot.tv/discord). The channel and the server always use the same community secret.
+
+Some commands work only on some platforms. On another platform, Nightbot posts nothing. A command's Usage page says where it works.
 
 Two base commands do the work. Every other command is an alias of one of them:
 

@@ -92,6 +92,7 @@ async function markForbidden(db, communityId, twitchUserId) {
 
 const clip = {
     modOnly: false,
+    platforms: ['twitch'],
     query: 'name=$(querystring)',
     usage: '!clip [name]',
     description: 'Makes a Twitch clip of the last seconds of the stream. The length is set on the Clips page in Nightbot Extended. '

@@ -50,13 +50,16 @@ export function createBot(actions) {
 
         const params = new URL(c.req.url).searchParams;
         const user = parseNightbotHeader(c.req.header('Nightbot-User') ?? null);
+        // The channel is where the command ran. Only its provider is read, never its name or ID.
+        const platform = parseNightbotHeader(c.req.header('Nightbot-Channel') ?? null)?.provider;
         const actionName = params.get('action') ?? '';
 
-        // Log who Nightbot says is calling. Never log the URL: it contains the secret.
+        // Log who Nightbot says is calling, and from where. Never log the URL: it contains the secret.
         console.log(JSON.stringify({
             action: actionName.slice(0, 64),
             community: community.id,
             name: user?.name ?? null,
+            platform: platform ?? null,
             provider: user?.provider ?? null,
             userLevel: user?.userLevel ?? null,
         }));
@@ -65,6 +68,10 @@ export function createBot(actions) {
             return replyText(c, 'Unknown command.');
         }
         const action = actions[actionName];
+        if (action.platforms && !isAllowedPlatform(action.platforms, platform, user)) {
+            // Send an empty body. Nightbot should post nothing (see the live-test checklist).
+            return c.text('');
+        }
         if (!await isFeatureEnabled(c.env.DB, community.id, action.featureId)) {
             return replyText(c, FEATURE_OFF_MESSAGE);
         }
@@ -88,6 +95,16 @@ export function createBot(actions) {
     });
 
     return app;
+}
+
+// Checks the platform of the channel, and the platform of the user when there is one.
+// A timer has no Nightbot-User header, so the channel alone decides then.
+// An unknown or missing platform is never in the list, so the command is refused.
+function isAllowedPlatform(platforms, channelProvider, user) {
+    if (!platforms.includes(channelProvider)) {
+        return false;
+    }
+    return user === null || platforms.includes(user.provider);
 }
 
 // Stop replies from pinging on Discord. This covers @everyone, @here, and user, role and channel mentions.
