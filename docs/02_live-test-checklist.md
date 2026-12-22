@@ -31,16 +31,16 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
 17. Check the channel name refresh. Change the display name of the channel on Twitch, and wait for the next hourly run. Check that the Twitch channel tab shows the new name. See step 15 for the schedule and the logs.
 18. Check the Clips feature. As a system owner, open the Clips account page from the header. Turn Clips on in a community, and open its Clips page. Clips uses the channel that you set in step 16.
     1. On the Clips account page, press "Connect with Twitch". Check that Twitch shows its approval page for the `clips:edit` permission every time, and that the page then says which account makes the clips. Check that the Clips page of the community says the same.
-    2. While the channel is live, run `!clip My title`. Check that the reply is a clip link and does not repeat the title. Check the clip on Twitch:
+    2. While the channel is live, run `!clip My title`. Check that the reply starts with "Clip created:", then the clip link, and does not repeat the title. Check the clip on Twitch:
        - It has the right title.
        - It covers the last seconds before `!clip`.
        - It lasts as long as the length set on the Clips page. The Twitch docs do not confirm this.
        - Note whether Twitch shows it as a featured clip. Note it, but do not pass or fail the step on it.
-    3. Turn off "Let viewers set the clip title" on the Clips page. Run `!clip My title` while the channel is live. Check that the clip on Twitch does not have that title, and that the reply is a clip link only. Turn the setting on again.
+    3. Turn off "Let viewers set the clip title" on the Clips page. Run `!clip My title` while the channel is live. Check that the clip on Twitch does not have that title, and that the reply is "Clip created:" and the clip link only. Turn the setting on again.
     4. While the channel is offline, run `!clip`. Check that the reply says the channel is not live.
-    5. Check that the clip shows in the list on the Clips page. Check that the "Edit on Twitch" link opens the clip's edit page on Twitch for the channel owner, and that Twitch refuses it for a Twitch account that is not the channel owner, an editor of the channel, or the account that made the clip.
+    5. Check that the clip shows in the list on the Clips page. Check that the note about who can change a clip on Twitch shows above the table. Check that each row has one "Edit on Twitch" link. Check that the link opens the clip's edit page on Twitch for the channel owner, an editor of the channel, and the account that made the clip. Check that any other Twitch account cannot edit the clip.
     6. On the Clips account page, press "Remove account". Then check that the app is gone in Twitch -> Settings -> Connections, and that the clip list is empty in every community. Check that "Connect with Twitch" shows again.
-    7. Connect an account again. Then turn Clips off, and open the Clips page from the Manage link. Check that the page is read-only: the clip settings form and the Edit column are gone. Check that the Clips account page still opens.
+    7. Connect an account again. Then turn Clips off, and open the Clips page from the Manage link. Check that the page is read-only: the clip settings form is gone. Check that the "Edit on Twitch" links and the note about who can change a clip on Twitch still show. Check that the Clips account page still opens.
     8. In a Discord server linked to the same Nightbot account, run `!clip` and `!botapi action=clip`. Check that Nightbot posts nothing and that no clip is made. Nightbot's docs do not say what Nightbot does with an empty reply, and this step checks it.
     9. Look in Worker -> Observability -> Logs, after the clip maintenance run (see `triggers.crons` in `wrangler.jsonc`), for a line that starts with `{"task":"clip-maintenance"`. The line never contains a token.
 

@@ -30,8 +30,8 @@ The portal shows one chip for each distinct name a person has. The mark on a chi
 
 - The Twitch account that makes the clips is set on the [Clips account page](#clips-account-page-system-owners-only). Admins and system owners can set a community's clip length and whether viewers can set the clip title. Editors can view the Clips page.
 - With "Let viewers set the clip title" on (the default), any viewer who can use `!clip` chooses the title, and Twitch shows the clip under the bot account. Turn the setting off, or limit the user level of `!clip` in Nightbot, to prevent this.
-- Everyone who can open the Clips page sees an "Edit on Twitch" link for each clip that has one. Twitch checks who is signed in, so only the channel owner, its Twitch editors, and the account that made the clip can change the clip. The link works for up to 24 hours, which is as long as the clip list keeps a clip.
-- The Clips page opens read-only while the Clips feature is off. The clip list has no Edit links then.
+- Everyone who can open the Clips page sees an "Edit on Twitch" link for each clip that has one. The link opens the clip's edit page on Twitch. Twitch checks who is signed in. Only the channel owner, its Twitch editors, and the account that made the clip can change the clip.
+- The Clips page opens read-only while the Clips feature is off. The "Edit on Twitch" links and the note above the table still show, because the editing happens on Twitch.
 
 Changing or clearing the community's Twitch channel deletes its saved clips. It clears a "Twitch refused" banner too, because that banner is about the old channel. The bot account stays connected.
 

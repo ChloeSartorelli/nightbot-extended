@@ -9,6 +9,7 @@ import { commands } from '../../../src/features/clip/commands.js';
 import { getClipSettings, saveClipAccount, saveClipSettings, setClipForbidden, listRecentClips } from '../../../src/features/clip/store.js';
 
 const CLIP_URL = 'https://clips.twitch.tv/AwkwardHelplessSalamander';
+const CLIP_REPLY = `Clip created: ${CLIP_URL}`;
 const USER = { displayName: 'Night  Owl', name: 'night', provider: 'twitch', providerId: '1', userLevel: 'everyone' };
 
 // A community with a channel (ID 555) and a connected account.
@@ -80,7 +81,7 @@ describe('replies', () => {
         await setClipForbidden(ctx.env.DB, 'main', '99');
         await setClipForbidden(ctx.env.DB, 'other', '99');
         network.use(twitchCreateClipHandler());
-        expect(await run(ctx, { name: 'Lily is not a ninja' })).toBe(CLIP_URL);
+        expect(await run(ctx, { name: 'Lily is not a ninja' })).toBe(CLIP_REPLY);
         const [stored] = await listRecentClips(ctx.env.DB, 'main', Date.now());
         expect(stored).toMatchObject({
             clipId: 'AwkwardHelplessSalamander',
@@ -154,7 +155,7 @@ describe('replies', () => {
         const db = failingDb(ctx.env.DB, 'INSERT INTO clips');
         network.use(twitchCreateClipHandler());
         const reply = await commands.clip.run({ db, env: ctx.env, community: ctx.community, params: new URLSearchParams({ name: 'x' }), user: USER });
-        expect(reply).toBe(CLIP_URL);
+        expect(reply).toBe(CLIP_REPLY);
         expect(JSON.stringify(errors.mock.calls)).toContain('D1 is down');
         // The failed save does not stop the forbidden mark from being cleared.
         expect((await getClipSettings(ctx.env.DB, 'main')).forbidden).toBe(false);
@@ -191,7 +192,7 @@ describe('the request to Twitch', () => {
         await saveClipSettings(ctx.env.DB, 'main', { duration: '30', viewerTitles: false });
         const calls = [];
         network.use(twitchCreateClipHandler({}, calls));
-        expect(await run(ctx, { name: 'Lily is not a ninja' })).toBe(CLIP_URL);
+        expect(await run(ctx, { name: 'Lily is not a ninja' })).toBe(CLIP_REPLY);
         expect(new URL(calls[0].url).searchParams.has('title')).toBe(false);
         const [stored] = await listRecentClips(ctx.env.DB, 'main', Date.now());
         expect(stored.title).toBeNull();
@@ -248,7 +249,7 @@ describe('the account changes while a clip is made', () => {
             await ctx.env.DB.prepare("UPDATE clip_account SET token_ciphertext = 'refreshed-by-another-request'").run();
             return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
         }));
-        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect(await run(ctx)).toBe('Clip created: https://clips.twitch.tv/abc');
         expect((await listRecentClips(ctx.env.DB, 'main', Date.now())).map((clip) => clip.clipId)).toEqual(['abc']);
     });
 
@@ -258,7 +259,7 @@ describe('the account changes while a clip is made', () => {
             await replaceAccount(ctx.env);
             return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
         }));
-        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect(await run(ctx)).toBe('Clip created: https://clips.twitch.tv/abc');
         expect(await listRecentClips(ctx.env.DB, 'main', Date.now())).toEqual([]);
     });
 
@@ -268,7 +269,7 @@ describe('the account changes while a clip is made', () => {
             await clearClipAccount(ctx.env.DB);
             return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
         }));
-        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect(await run(ctx)).toBe('Clip created: https://clips.twitch.tv/abc');
         expect(await listRecentClips(ctx.env.DB, 'main', Date.now())).toEqual([]);
     });
 
@@ -312,7 +313,7 @@ describe('a 401', () => {
                 return HttpResponse.json({ data: [{ id: 'abc', edit_url: 'https://clips.twitch.tv/abc/edit' }] }, { status: 202 });
             })
         );
-        expect(await run(ctx)).toBe('https://clips.twitch.tv/abc');
+        expect(await run(ctx)).toBe('Clip created: https://clips.twitch.tv/abc');
         expect(tokenCalls.length).toBe(1);
         expect(calls).toEqual(['Bearer the-access-token', 'Bearer twitch-access-token']);
     });

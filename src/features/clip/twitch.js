@@ -11,7 +11,6 @@ const CLIP_ID_PATTERN = /^[A-Za-z0-9_-]{1,100}$/;
 const CLIP_ERROR_STATUSES = [400, 401, 403, 404, 429];
 const MAX_CLIP_IDS = 100;
 export const THUMBNAIL_HOSTS = ['static-cdn.jtvnw.net', 'clips-media-assets2.twitch.tv'];
-const WATCH_HOSTS = ['clips.twitch.tv', 'www.twitch.tv'];
 
 const isTwitchHost = (host) => host === 'twitch.tv' || host.endsWith('.twitch.tv');
 
@@ -136,7 +135,7 @@ function vodUrlFrom(videoId, offset) {
     return `https://www.twitch.tv/videos/${videoId}?t=${hours}h${minutes}m${seconds}s`;
 }
 
-// Returns a list of { id, title, watchUrl, thumbnailUrl, vodUrl } for the clips that Twitch still has.
+// Returns a list of { id, title, thumbnailUrl, vodUrl } for the clips that Twitch still has.
 // A URL is null unless it is https and on a Twitch host that is expected for it, so the page can use it as it is.
 // Takes up to 100 IDs in one request. Throws on failure.
 export async function getClips(provider, accessToken, ids) {
@@ -167,7 +166,6 @@ export async function getClips(provider, accessToken, ids) {
         clips.push({
             id: clip.id,
             title: textOrNull(clip.title),
-            watchUrl: safeHttpsUrl(clip.url, (host) => WATCH_HOSTS.includes(host)),
             thumbnailUrl: safeHttpsUrl(clip.thumbnail_url, (host) => THUMBNAIL_HOSTS.includes(host)),
             vodUrl: vodUrlFrom(clip.video_id, clip.vod_offset),
         });

@@ -100,9 +100,9 @@ async function saveSettings(c) {
 }
 
 // A row of the clip table. The URLs of `twitchClip` are safe to use (see getClips()), and so is the stored edit link.
-// The edit link is a plain link. Twitch checks who is signed in, so it is safe to show to everyone.
-// A row with no edit link has no link. While Clips is off (`isOn` is false), the row has no Edit cell.
-function clipRow(stored, twitchClip, isOn) {
+// The edit link is a plain link. Twitch checks who is signed in, so every viewer of the page can see it.
+// The edit link is the only link to the clip. A row with no edit link shows only Past broadcast.
+function clipRow(stored, twitchClip) {
     const name = twitchClip.title || stored.title || '(no name)';
     const context = `clip ${name}`;
     return (
@@ -112,15 +112,10 @@ function clipRow(stored, twitchClip, isOn) {
             <td>{stored.createdAt.slice(0, 16)} UTC</td>
             <td class="wrap">{stored.requestedBy}</td>
             <td class="actions">
-                {twitchClip.watchUrl ? <a href={twitchClip.watchUrl}>Watch{rowContext(context)}</a> : null}
-                {twitchClip.watchUrl && twitchClip.vodUrl ? <span aria-hidden="true"> · </span> : null}
+                {stored.editUrl ? <a href={stored.editUrl}>Edit on Twitch{rowContext(context)}</a> : null}
+                {stored.editUrl && twitchClip.vodUrl ? <span aria-hidden="true"> · </span> : null}
                 {twitchClip.vodUrl ? <a href={twitchClip.vodUrl}>Past broadcast{rowContext(context)}</a> : null}
             </td>
-            {isOn ? (
-                <td class="actions">
-                    {stored.editUrl ? <a href={stored.editUrl}>Edit on Twitch{rowContext(context)}</a> : null}
-                </td>
-            ) : null}
         </tr>
     );
 }
@@ -140,7 +135,7 @@ async function fetchTwitchClips(c, stored) {
 }
 
 // The recent clips as a table, or a message. One Get Clips request covers the newest 100.
-async function recentClips(c, communityId, isOn) {
+async function recentClips(c, communityId) {
     const stored = await listRecentClips(c.env.DB, communityId);
     if (stored.length === 0) {
         return NO_CLIPS;
@@ -154,7 +149,7 @@ async function recentClips(c, communityId, isOn) {
     for (const clip of stored) {
         const twitchClip = twitchClips.find((candidate) => candidate.id === clip.clipId);
         if (twitchClip) {
-            rows.push(clipRow(clip, twitchClip, isOn));
+            rows.push(clipRow(clip, twitchClip));
         }
     }
     if (rows.length === 0) {
@@ -163,8 +158,8 @@ async function recentClips(c, communityId, isOn) {
     const headings = ['Thumbnail', 'Name', 'When', 'Requested by', 'Links'];
     return (
         <>
-            {table(isOn ? [...headings, 'Edit'] : headings, rows, RECENT_CLIPS_HEADING_ID)}
-            {isOn ? <p class="muted">{EDIT_NOTE}</p> : null}
+            <p class="muted">{EDIT_NOTE}</p>
+            {table(headings, rows, RECENT_CLIPS_HEADING_ID)}
         </>
     );
 }
@@ -275,7 +270,7 @@ async function showClips(c, { errors = [], typed = null, typedViewerTitles = nul
             {account ? (
                 <>
                     <h2 id={RECENT_CLIPS_HEADING_ID}>Recent clips</h2>
-                    {await recentClips(c, community.id, state.isOn)}
+                    {await recentClips(c, community.id)}
                 </>
             ) : null}
         </>

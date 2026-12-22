@@ -203,7 +203,6 @@ describe('getClips', () => {
         expect(clips).toEqual([{
             id: 'one',
             title: 'T',
-            watchUrl: 'https://clips.twitch.tv/one',
             thumbnailUrl: 'https://static-cdn.jtvnw.net/one.jpg',
             vodUrl: 'https://www.twitch.tv/videos/55?t=1h2m5s',
         }]);
@@ -226,18 +225,6 @@ describe('getClips', () => {
         network.use(twitchGetClipsHandler({}, calls));
         await getClips(provider, 'tok', Array.from({ length: 150 }, (unused, index) => `c${index}`));
         expect(new URL(calls[0].url).searchParams.getAll('id').length).toBe(100);
-    });
-
-    test.each([
-        ['https://clips.twitch.tv/one', 'https://clips.twitch.tv/one'],
-        ['https://www.twitch.tv/night/clip/one', 'https://www.twitch.tv/night/clip/one'],
-        ['http://clips.twitch.tv/one', null],
-        ['https://evil.test/one', null],
-        ['https://clips.twitch.tv.evil.test/one', null],
-        ['javascript:alert(1)', null],
-        [null, null],
-    ])('the watch URL %j becomes %j', async (url, expected) => {
-        expect((await getOne({ url })).watchUrl).toBe(expected);
     });
 
     test.each([

@@ -14,8 +14,9 @@ export const DEFAULT_DURATION = 30;
 
 // A token that expires within this time is refreshed before use. It is long enough for a clip request to finish.
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
-// Clips older than this are not listed, and the hourly run deletes them. It must not be more than 24 hours,
-// because Twitch's edit link for a clip stops working after 24 hours.
+// Clips older than this are not listed, and the hourly run deletes them. It must not be more than 24 hours.
+// The list links to Twitch's edit link for a clip, and that link works for up to 24 hours (less if the clip
+// is published). See `edit_url` in https://dev.twitch.tv/docs/api/reference/clips
 const CLIP_RETENTION_MS = DAY_MS;
 export const CLIP_RETENTION_HOURS = CLIP_RETENTION_MS / (60 * 60 * 1000);
 // How long a connect link works (see createClipConnectLink).

@@ -1,5 +1,5 @@
 // The chat command for clips. A thin wrapper over store.js and twitch.js.
-// Every reply is a fixed text or the clip link. A reply never repeats the name that a viewer typed.
+// Every reply is a fixed text, or "Clip created:" and the clip link. A reply never repeats the name that a viewer typed.
 import { logFailure } from '../../log.js';
 import { getTwitchChannel } from '../../portal/store/communities.js';
 import { normaliseText } from '../../shared/normalise-text.js';
@@ -96,9 +96,9 @@ const clip = {
     query: 'name=$(querystring)',
     usage: '!clip [name]',
     description: 'Makes a Twitch clip of the last seconds of the stream. The length is set on the Clips page in Nightbot Extended. '
-        + 'If the Clips page allows it, the name becomes the title of the clip. The bot replies with the link to the clip.',
+        + 'If the Clips page allows it, the name becomes the title of the clip. The bot replies with "Clip created:" and the link to the clip.',
     examples: [
-        { input: '!clip Lily is not a ninja', reply: 'https://clips.twitch.tv/AwkwardHelplessSalamander' },
+        { input: '!clip Lily is not a ninja', reply: 'Clip created: https://clips.twitch.tv/AwkwardHelplessSalamander' },
     ],
     async run({ db, env, community, params, user }) {
         // The channel always comes from the community. Never read it from the Nightbot-Channel header.
@@ -121,7 +121,7 @@ const clip = {
         switch (result.status) {
             case 'created':
                 await saveCreatedClip(db, community.id, result, { title, user });
-                return `https://clips.twitch.tv/${result.id}`;
+                return `Clip created: https://clips.twitch.tv/${result.id}`;
             case 403:
                 await markForbidden(db, community.id, result.twitchUserId);
                 return REPLIES.forbidden;

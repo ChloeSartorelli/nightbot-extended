@@ -241,18 +241,19 @@ describe('while Clips is off', () => {
         expect(body).not.toContain('name="duration"');
     });
 
-    test('the clip table has no Edit column or link, and the watch links stay', async () => {
+    test('the clip table keeps the Edit on Twitch link and the note, and has no Edit column', async () => {
         const { env, admin } = await setup();
         await addClip(env, 'ClipOne');
         await turnOff(env);
         mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: admin.cookie });
         expect(body).toContain('Recent clips');
-        expect(body).toContain('>Watch<');
+        expect(body).toContain('<a href="https://clips.twitch.tv/ClipOne/edit">Edit on Twitch<span class="visually-hidden"> clip Twitch title</span></a>');
+        expect(body.match(/Edit on Twitch/g)).toHaveLength(1);
         expect(body).not.toContain('<th>Edit</th>');
-        expect(body).not.toContain('Edit on Twitch');
-        expect(body).not.toContain('/edit"');
-        expect(body).not.toContain('Only the channel owner');
+        expect(body).not.toContain('>Watch<');
+        expect(body).toContain('Only the channel owner');
+        expect(body.indexOf('Only the channel owner')).toBeLessThan(body.indexOf('<table'));
     });
 
     test('settings is refused with 404', async () => {
@@ -350,7 +351,7 @@ describe('recent clips', () => {
         expect(body).toContain('Twitch title');
         expect(body).toContain('Viewer');
         expect(body).toContain('<img src="https://static-cdn.jtvnw.net/twitch-clips-thumbnails-prod/ClipOne/preview.jpg" alt=""');
-        expect(body).toContain('href="https://clips.twitch.tv/ClipOne"');
+        expect(body).toContain('href="https://clips.twitch.tv/ClipOne/edit"');
         expect(body).toContain('href="https://www.twitch.tv/videos/1234567?t=1h2m5s"');
         expect(body).toContain('Past broadcast');
         expect(body).not.toContain('Gone');
@@ -366,28 +367,26 @@ describe('recent clips', () => {
         expect(body).toContain('(no name)');
     });
 
-    test('shows no link or image when Twitch gives no URL from an expected host', async () => {
+    test('shows no thumbnail or past broadcast link when Twitch gives no URL from an expected host', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne');
         mockClips([twitchClip({
-            url: 'https://evil.test/ClipOne',
             thumbnail_url: 'http://static-cdn.jtvnw.net/x.jpg',
             video_id: '12ab',
         })]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(body).toContain('Twitch title');
-        expect(body).not.toContain('evil.test');
         expect(body).not.toContain('http://');
         expect(body).not.toContain('<img');
-        expect(body).not.toMatch(/<a href="[^"]*">(Watch|Past broadcast)/);
+        expect(body).not.toMatch(/<a href="[^"]*">Past broadcast/);
     });
 
-    test('puts a dot between Watch and Past broadcast that screen readers skip', async () => {
+    test('puts a dot between the clip link and Past broadcast that screen readers skip', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne');
         mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
-        expect(body).toMatch(/>Watch<span class="visually-hidden"> clip Twitch title<\/span><\/a><span aria-hidden="true"> · <\/span><a href="https:\/\/www\.twitch\.tv\/videos\/1234567\?t=1h2m5s">Past broadcast/);
+        expect(body).toMatch(/>Edit on Twitch<span class="visually-hidden"> clip Twitch title<\/span><\/a><span aria-hidden="true"> · <\/span><a href="https:\/\/www\.twitch\.tv\/videos\/1234567\?t=1h2m5s">Past broadcast/);
     });
 
     test('the table is named by the Recent clips heading', async () => {
@@ -408,38 +407,35 @@ describe('recent clips', () => {
         expect(body).not.toContain('<table');
     });
 
-    test('everyone who can open the page sees a plain Edit on Twitch link, with no Twitch login needed', async () => {
+    test('everyone who can open the page sees one plain Edit on Twitch link to the clip, with no Twitch login needed', async () => {
         const { env, editor, admin, owner } = await setup();
         await addClip(env, 'ClipOne');
         mockClips([twitchClip()]);
         for (const who of [editor, admin, owner]) {
             const { body } = await get(env, BASE, { cookie: who.cookie });
-            expect(body).toContain('<th>Edit</th>');
+            expect(body).not.toContain('<th>Edit</th>');
+            expect(body.match(/Edit on Twitch/g)).toHaveLength(1);
             expect(body).toContain('<a href="https://clips.twitch.tv/ClipOne/edit">Edit on Twitch<span class="visually-hidden"> clip Twitch title</span></a>');
-            expect(body).not.toContain('class="button secondary small"');
-            expect(body).not.toContain('aria-disabled');
-            expect(body).not.toContain('tip-button');
         }
     });
 
-    test('a row with no stored edit link shows no link', async () => {
+    test('a row with no stored edit link shows no clip link', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne', { editUrl: null });
         mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(body).toContain('Twitch title');
         expect(body).not.toContain('Edit on Twitch');
-        expect(body).not.toContain('This clip has no edit link.');
-        expect(body).not.toContain('aria-disabled');
+        expect(body).toMatch(/<td class="actions"><a href="https:\/\/www\.twitch\.tv\/videos\/1234567\?t=1h2m5s">Past broadcast/);
     });
 
-    test('shows who can change a clip on Twitch under the list', async () => {
+    test('shows who can change a clip on Twitch above the list', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne');
         mockClips([twitchClip()]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(body).toContain('<p class="muted">Only the channel owner, its Twitch editors, and the account that made a clip can change it on Twitch.</p>');
-        expect(body.indexOf('</table>')).toBeLessThan(body.indexOf('Only the channel owner'));
+        expect(body.indexOf('Only the channel owner')).toBeLessThan(body.indexOf('<table'));
     });
 
     test('shows no edit text when there is no clip list', async () => {
@@ -448,16 +444,16 @@ describe('recent clips', () => {
         expect(body).not.toContain('Only the channel owner');
     });
 
-    test('lists only the clips of this community, and does not show an edit link for a clip older than 24 hours', async () => {
+    test('lists only the clips of this community, and does not show a clip older than 24 hours', async () => {
         const { env, editor } = await setup();
         await addClip(env, 'ClipOne');
         await addClip(env, 'OldClip');
         await env.DB.prepare("UPDATE clips SET created_at = datetime('now', '-25 hours') WHERE clip_id = 'OldClip'").run();
-        await env.DB.prepare("INSERT INTO clips (community_id, clip_id, edit_url) VALUES ('other', 'Theirs', 'https://clips.twitch.tv/Theirs/edit')").run();
+        await env.DB.prepare("INSERT INTO clips (community_id, clip_id) VALUES ('other', 'Theirs')").run();
         const calls = mockClips([twitchClip(), twitchClip({ id: 'OldClip' }), twitchClip({ id: 'Theirs' })]);
         const { body } = await get(env, BASE, { cookie: editor.cookie });
         expect(new URL(calls[0].url).searchParams.getAll('id')).toEqual(['ClipOne']);
-        expect(body).toContain('https://clips.twitch.tv/ClipOne/edit');
+        expect(body).toContain('href="https://clips.twitch.tv/ClipOne/edit"');
         expect(body).not.toContain('OldClip');
         expect(body).not.toContain('Theirs');
     });
