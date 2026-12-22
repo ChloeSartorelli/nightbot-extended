@@ -13,3 +13,9 @@ export function parsePositiveInt(value) {
 export function parseUserId(value) {
     return /^[0-9]{1,15}$/.test(value ?? '') ? Number(value) : null;
 }
+
+// Parse a whole number written as digits only, up to three of them. Returns the number, or null.
+export function parseWholeNumber(value) {
+    const text = String(value ?? '').trim();
+    return /^[0-9]{1,3}$/.test(text) ? Number(text) : null;
+}

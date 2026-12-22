@@ -4,10 +4,12 @@ import { RESERVED_COMMUNITY_PATHS, SLUG_PATTERN } from '../portal/slugs.js';
 import { PROVIDER_NAMES } from '../nightbot.js';
 import clip from './clip/index.js';
 import quotes from './quotes/index.js';
+import uwu from './uwu/index.js';
 
 const FEATURES = [
     quotes,
     clip,
+    uwu,
 ];
 
 // A route of a feature's own app, as "METHOD /path".

@@ -46,5 +46,11 @@ This page lists what only a live setup can confirm: Nightbot, Twitch, Cloudflare
 
 19. Open a link to `/clip-account/connect` from a page on another site (for example, paste it into a page you control). Check that it is refused with an error on the Clips account page, and that no account is connected. A request without the `Sec-Fetch-Site` header (an older browser) is refused the same way.
 20. If `TOKEN_ENCRYPTION_KEY` is not set yet, open the Clips account page as a system owner. Check that "Make a key" makes a key, and that "Copy key" copies it. Use that key as the secret.
+21. Check the UwU feature. Turn UwU on in a community.
+    1. As a regular viewer, run `!uwu hello there`. Check that the reply is the message in uwu speech.
+    2. Run `!uwu !quote`. Check that the reply does not start with `!`.
+    3. Run `!uwu` with a link in the message, such as `!uwu look at https://example.com`. Check that the reply has `[link]` in place of the link.
+    4. Run `!uwu` with a message that is near the length limit of Twitch chat. Check that Nightbot posts a reply.
+    5. As an editor of the community, open the UwU page and save a changed setting, such as a chance of 100% for a face. Run `!uwu hello there!` and check that the change takes effect. Then press "Reset all settings to defaults" and check that the defaults apply again.
 
 If the user or `userLevel` check in step 7 fails, the Worker cannot tell moderators apart through aliases. Then create each moderator command without an alias: put the full `$(urlfetch ...)` URL directly in it, and rely on Nightbot's Moderator userlevel. Create those commands in the dashboard only.

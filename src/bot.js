@@ -3,13 +3,11 @@
 import { Hono } from 'hono';
 import { methodNotAllowed } from 'hono/method-not-allowed';
 import { logFailure } from './log.js';
-import { parseNightbotHeader } from './nightbot.js';
 import { SECRET_LENGTH, sha256Hex } from './crypto.js';
 import { InvalidUsageError } from './features/errors.js';
 import { FEATURE_OFF_MESSAGE, isFeatureEnabled } from './features/settings.js';
+import { MAX_REPLY_LENGTH, parseNightbotHeader } from './nightbot.js';
 
-// Nightbot rejects bodies of 400 characters or more. 380 leaves a margin.
-const MAX_REPLY_LENGTH = 380;
 const ZERO_WIDTH_SPACE = '\u200b';
 const ELLIPSIS = '\u2026';
 const MOD_LEVELS = ['owner', 'moderator'];

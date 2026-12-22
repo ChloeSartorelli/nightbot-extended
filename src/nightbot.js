@@ -18,3 +18,6 @@ export function parseNightbotHeader(value) {
     }
     return Object.fromEntries(new URLSearchParams(value));
 }
+
+// Nightbot rejects bodies of 400 characters or more. 380 leaves a margin.
+export const MAX_REPLY_LENGTH = 380;

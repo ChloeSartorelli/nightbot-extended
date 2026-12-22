@@ -40,6 +40,10 @@ The Clips page can show two banners:
 - "Connect again": the stored token of the bot account no longer works. This banner shows in every community. A system owner can fix it. Everyone else is told to ask a system owner.
 - "Twitch refused": Twitch refused the last clip of this community's channel. The channel may have turned clips off or limited who can clip. Or the bot account may be banned or timed out in the channel.
 
+## UwU
+
+Anyone who can edit the community, editors included, can change or reset the UwU settings. The UwU page is read-only while the UwU feature is off.
+
 ## Clips account page (system owners only)
 
 One Twitch account makes the clips for every community. System owners have a "Clips account" link in the header. The page opens whether or not any community has Clips on. It shows the connected account, or says that none is connected. To use it:
