@@ -403,3 +403,37 @@ test('migration 0006 drops the old clip account columns and keeps the settings, 
     await db.prepare("DELETE FROM communities WHERE id = 'a'").run();
     expect(await db.prepare('SELECT COUNT(*) AS n FROM clip_settings').first('n')).toBe(1);
 });
+
+// The D1 dashboard console can join the lines of a pasted file with spaces.
+const joinLines = (query) => query.replace(/\n/g, ' ');
+
+test('migration 0008 repairs the default uwu lists even when its lines are joined, and keeps the CHECKs', async () => {
+    const db = env.DB;
+    await insertCommunity(db, 'a', 'hash1');
+    const addDefaultRow = async () => {
+        await db.prepare("INSERT INTO uwu_settings (community_id) VALUES ('a')").run();
+        return db.prepare('SELECT * FROM uwu_settings').first();
+    };
+
+    // Run 0007 with its line breaks to get the expected defaults.
+    await db.prepare('DROP TABLE uwu_settings').run();
+    await db.prepare(migrationQueries('0007')[0]).run();
+    const expected = await addDefaultRow();
+    expect(expected.keep_words.split('\n')).toHaveLength(17);
+
+    // Run 0008 with joined lines. It deletes the saved row.
+    for (const query of migrationQueries('0008')) {
+        await db.prepare(joinLines(query)).run();
+    }
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM uwu_settings').first('n')).toBe(0);
+    expect(await addDefaultRow()).toEqual(expected);
+
+    // Try values outside each limit.
+    const wrongValues = [
+        'face_chance = 101', 'action_chance = 101', 'uwu_chance = 101',
+        'min_punctuation = 0', 'max_punctuation = 11', 'min_punctuation = 6, max_punctuation = 5',
+    ];
+    for (const wrongValue of wrongValues) {
+        await expect(db.prepare(`UPDATE uwu_settings SET ${wrongValue}`).run(), wrongValue).rejects.toThrow(/CHECK constraint failed/);
+    }
+});

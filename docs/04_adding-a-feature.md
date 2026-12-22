@@ -26,6 +26,7 @@ A feature is one folder in `src/features/`. It can have chat commands, portal pa
 - Never edit a migration after it has been applied to the live database. Add a new numbered file in `migrations/`.
 - A migration is applied before the code that needs it is deployed (see [Deploying an update](03_maintenance.md#deploying-an-update)). So the code that is live must still work after the migration runs. Add tables, columns, and indexes in a migration that is applied before the deploy. Put a drop or rename of a table or column in its own migration file. Apply that file after the deploy (see step 4 of [Deploying an update](03_maintenance.md#deploying-an-update)).
 - Do not put SQL comments in a migration. The D1 dashboard console does not run a pasted file that has them. Explain the schema in [Database tables](#database-tables) instead.
+- Do not put a line break inside a quoted value in a migration. The D1 dashboard console can change the line break to a space. Write `|` in place of each line break, and wrap the value in `replace(..., '|', char(10))`, as `migrations/0008_uwu_line_breaks.sql` does.
 - JSX escapes values. Never use `dangerouslySetInnerHTML` or `raw()` with user data.
 - In Worker code, log a caught error with `logFailure()` in `src/log.js`. Never log the error object or its stack. See the comment on `logFailure()` for the reason.
 
@@ -127,7 +128,7 @@ The `clip_account` table holds the Twitch account of the Clips feature. The tabl
 
 The `clip_connect_links` table holds the one-time links that connect the Clips account from a window with no session. It keeps the SHA-256 hash of the token only. A link lasts `CONNECT_LINK_LIFETIME_MINUTES` minutes (in `src/features/clip/store.js`). Opening the link sets `state_hash`, the hash of the OAuth state, and moves the expiry to `CONNECT_LINK_OPEN_MINUTES` minutes from then. The callback finds the row by that hash, and removes it when it uses it. The table has at most one row. The row is also removed when an account is connected.
 
-The `uwu_settings` table has one row per community. The defaults live only in the column `DEFAULT`s, so no code repeats them. `getUwuSettings()` adds the row on the first read, and a reset deletes it. `faces`, `actions`, `replacements`, and `keep_words` hold one item per line. A `replacements` line is `word=replacement`. A later change to a default needs a migration that rebuilds the table. It does not reach communities that already have a row.
+The `uwu_settings` table has one row per community. The defaults live only in the column `DEFAULT`s, so no code repeats them. `getUwuSettings()` adds the row on the first read, and a reset deletes it. `faces`, `actions`, `replacements`, and `keep_words` hold one item per line. A `replacements` line is `word=replacement`. A later change to a default needs a migration that rebuilds the table. Copy the rows into the new table, or the migration deletes all saved settings. Copied rows keep their old values.
 
 The `clips` table holds the clips that `!clip` made. Clip maintenance deletes rows after `CLIP_RETENTION_HOURS` hours (in `src/features/clip/store.js`). `edit_url` is the link to edit the clip on Twitch. The edit link lasts up to 24 hours, so the clip list keeps a clip no longer than that.
 
